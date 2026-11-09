@@ -4,6 +4,7 @@
 create table if not exists public.personal_notes (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
+  title text,
   content text not null check (char_length(trim(content)) > 0),
   priority text not null default 'normal' check (priority in ('normal', 'important', 'urgent')),
   note_scope text not null default 'company' check (note_scope in ('company', 'private')),
@@ -17,6 +18,9 @@ create table if not exists public.personal_notes (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.personal_notes
+  add column if not exists title text;
 
 alter table public.personal_notes
   add column if not exists text_color text not null default 'black';
