@@ -207,8 +207,8 @@ export default function OfficeDashboardPage() {
         }
 
         .officeLogo {
-          width: 72px;
-          height: 72px;
+          width: 180px;
+          aspect-ratio: 2465 / 537;
           display: inline-flex;
           align-items: center;
           justify-content: flex-start;
@@ -410,8 +410,7 @@ export default function OfficeDashboardPage() {
 
         @media (max-width: 1100px) {
           .officeLogo {
-            width: 64px;
-            height: 64px;
+            width: 140px;
           }
 
           .clockValue {
@@ -481,7 +480,7 @@ export default function OfficeDashboardPage() {
       <div className="officeShell">
         <header className="officeHeader">
           <div className="officeLogo" aria-label="ITspot">
-            <img src="/delivery-protocol-logo.png" alt="ITspot" />
+            <img src="/itspot-white.svg" alt="ITspot" />
           </div>
         </header>
 

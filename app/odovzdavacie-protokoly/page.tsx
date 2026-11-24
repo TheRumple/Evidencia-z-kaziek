@@ -578,7 +578,7 @@ export default function DeliveryProtocolsPage() {
         if (!saved) return
       }
 
-      const logoDataUrl = await loadFirstAvailableImage(['/delivery-protocol-logo.png'])
+      const logoDataUrl = await loadFirstAvailableImage(['/itspot-black.png'])
       const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
       await registerPdfFont(doc)
 
@@ -607,7 +607,8 @@ export default function DeliveryProtocolsPage() {
         if (pageNumber !== 1) return
 
         if (logoDataUrl) {
-          doc.addImage(logoDataUrl, 'PNG', margin, 14, 22, 22)
+          const logo = doc.getImageProperties(logoDataUrl)
+          doc.addImage(logoDataUrl, 'PNG', margin, 14, 48, 48 * logo.height / logo.width)
         } else {
           doc.setFont(PDF_FONT_NAME, 'bold')
           doc.setFontSize(35)

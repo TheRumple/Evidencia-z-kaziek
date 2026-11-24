@@ -712,12 +712,12 @@ export default function MyRequestsPage() {
         >
           <div className="customerHeroInner">
             <img
-              src="/delivery-protocol-logo.png"
+              src="/itspot-white.svg"
               alt="ITspot"
               style={{
-                width: 76,
+                width: 132,
                 maxWidth: '58vw',
-                height: 76,
+                aspectRatio: '2465 / 537',
                 objectFit: 'contain',
                 display: 'block',
                 margin: '0 auto 10px',

@@ -1682,7 +1682,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
       const savedProtocol = await saveDeliveryProtocol()
       if (!savedProtocol) return
 
-      const protocolLogoDataUrl = await loadFirstAvailableImage(['/delivery-protocol-logo.png'])
+      const protocolLogoDataUrl = await loadFirstAvailableImage(['/itspot-black.png'])
       const doc = new jsPDF({
         orientation: 'portrait',
         unit: 'mm',
@@ -1702,7 +1702,8 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
 
       function drawItspotLogo(x: number, y: number) {
         if (protocolLogoDataUrl) {
-          doc.addImage(protocolLogoDataUrl, 'PNG', x, y, 22, 22)
+          const logo = doc.getImageProperties(protocolLogoDataUrl)
+          doc.addImage(protocolLogoDataUrl, 'PNG', x, y, 48, 48 * logo.height / logo.width)
         } else {
           doc.setFont(PDF_FONT_NAME, 'bold')
           doc.setFontSize(35)
@@ -1919,7 +1920,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
   try {
     const [logoDataUrl, stampDataUrl] = await Promise.all([
       loadFirstAvailableImage([
-        '/delivery-protocol-logo.png',
+        '/itspot-black.png',
       ]),
       loadFirstAvailableImage([
         '/stamp.png',
@@ -1932,7 +1933,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
     if (!logoDataUrl) {
       setNotice({
         type: 'error',
-        text: 'Chýba logo v public/delivery-protocol-logo.png.',
+        text: 'Chýba logo v public/itspot-black.png.',
       })
       return
     }
@@ -2030,7 +2031,8 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
 
         if (pageNum === 1) {
           try {
-            doc.addImage(logoDataUrl, 'PNG', margin, 10, 18, 18)
+            const logo = doc.getImageProperties(logoDataUrl)
+            doc.addImage(logoDataUrl, 'PNG', margin, 10, 48, 48 * logo.height / logo.width)
           } catch {}
 
           doc.setFont(PDF_FONT_NAME, 'bold')
@@ -2225,7 +2227,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
     setNotice({
       type: 'error',
       text:
-        'Nepodarilo sa vygenerovať PDF. Skontroluj súbory v public/delivery-protocol-logo.png a public/stamp.png.',
+        'Nepodarilo sa vygenerovať PDF. Skontroluj súbory v public/itspot-black.png a public/stamp.png.',
     })
   }
 }
@@ -2801,7 +2803,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
       <div className={`layoutWrap appShell ${sideMenuExpanded ? 'menuExpanded' : 'menuCollapsed'}`} style={{ maxWidth: 1760, margin: '0 auto', display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8 }}>
         <aside className={`sideMenu ${sideMenuExpanded ? 'expanded' : 'collapsed'}`} style={{ display: 'none' }}>
           <div className="sideMenuBrand">
-            <BrandLogo size="sm" tone="light" />
+            <BrandLogo size="sm" tone="dark" />
             <div className="sideMenuBrandText"><div className="sideMenuTitle">Servisné centrum</div><div className="sideMenuSubTitle">ITspot evidencia</div></div>
             <button type="button" className="sideMenuToggle" onClick={() => setSideMenuExpanded((value) => !value)} title={sideMenuExpanded ? 'Zbaliť menu' : 'Rozbaliť menu'} aria-label={sideMenuExpanded ? 'Zbaliť menu' : 'Rozbaliť menu'}>{sideMenuExpanded ? <ChevronLeft size={18}/> : <ChevronRight size={18}/>}</button>
           </div>

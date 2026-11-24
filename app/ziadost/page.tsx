@@ -201,12 +201,12 @@ export default function PublicRequestPage() {
           <div>
             <img
               className="requestLogo"
-              src="/delivery-protocol-logo.png"
+              src="/itspot-white.svg"
               alt="ITspot"
               style={{
-                width: 78,
+                width: 146,
                 maxWidth: '62vw',
-                height: 78,
+                aspectRatio: '2465 / 537',
                 objectFit: 'contain',
                 objectPosition: 'center',
                 display: 'block',
@@ -415,9 +415,8 @@ export default function PublicRequestPage() {
           }
 
           .requestLogo {
-            width: 58px !important;
+            width: 116px !important;
             max-width: 54vw !important;
-            height: 58px !important;
             margin-bottom: 10px !important;
           }
 

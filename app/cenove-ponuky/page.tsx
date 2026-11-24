@@ -1319,7 +1319,7 @@ export default function QuotesPage() {
   .topline { height:3px; background:linear-gradient(90deg,var(--deep),var(--deep) 78%,var(--lime)); margin:-10mm -14mm 6mm; }
   .header { display:grid; grid-template-columns:1.28fr .72fr; gap:10mm; align-items:start; padding-bottom:5mm; border-bottom:1px solid var(--line); }
   .brand-block { display:flex; align-items:flex-start; gap:5mm; }
-  .brand-logo { display:block; flex:0 0 auto; width:17mm; height:17mm; object-fit:contain; }
+  .brand-logo { display:block; flex:0 0 auto; width:34mm; aspect-ratio:2465 / 537; object-fit:contain; }
   .company { margin:0; font-size:9.5px; line-height:1.43; color:#344054; }
   .quote-box { border:1px solid var(--deep); padding:9px 11px; background:#fff; }
   .quote-label { font-size:8.5px; color:var(--muted); text-transform:uppercase; font-weight:900; letter-spacing:.09em; }
@@ -1390,7 +1390,7 @@ export default function QuotesPage() {
   <div class="topline"></div>
   <section class="header">
     <div class="brand-block">
-      <img class="brand-logo" src="/delivery-protocol-logo.png" alt="ITspot" />
+      <img class="brand-logo" src="/itspot-black.svg" alt="ITspot" />
       <div class="company"><strong>ITspot s. r. o.</strong><br />Hájles 1703/6, 968 01 Nová Baňa<br />IČO: 56430388 · DIČ: 2122307462<br />IČ DPH: SK2122307462<br />info@itspot.sk · +421 908 806 691</div>
     </div>
     <div class="quote-box">
@@ -1450,7 +1450,7 @@ export default function QuotesPage() {
     const discountLabel = source.discountType === 'percent' ? `Zľava ${source.discountValue || '0'} %` : 'Zľava'
     const relaxedLayout = source.items.length <= 6
 
-    const logoDataUrl = await loadFirstAvailableImage(['/delivery-protocol-logo.png'])
+    const logoDataUrl = await loadFirstAvailableImage(['/itspot-black.png'])
     const itemImages = await Promise.all(
       source.items.map(async (item) => {
         if (item.imageDataUrl) return item.imageDataUrl
@@ -1478,21 +1478,22 @@ export default function QuotesPage() {
     const margin = 12
 
     if (logoDataUrl) {
-      doc.addImage(logoDataUrl, 'PNG', margin, 10, 16, 16)
+      const logo = doc.getImageProperties(logoDataUrl)
+      doc.addImage(logoDataUrl, 'PNG', margin, 10, 34, 34 * logo.height / logo.width)
     } else {
       doc.setFont(PDF_FONT_NAME, 'bold')
       doc.setFontSize(22)
-      doc.text('ITspot', margin, 21)
+      doc.text('ITspot', margin, 17)
     }
 
     doc.setFont(PDF_FONT_NAME, 'normal')
     doc.setFontSize(7.3)
     doc.setTextColor(52, 64, 84)
-    doc.text('ITspot s. r. o.', margin + 20, 12)
-    doc.text('Hájles 1703/6, 968 01 Nová Baňa', margin + 20, 16)
-    doc.text('IČO: 56430388 · DIČ: 2122307462', margin + 20, 20)
-    doc.text('IČ DPH: SK2122307462', margin + 20, 24)
-    doc.text('info@itspot.sk · +421 908 806 691', margin + 20, 28)
+    doc.text('ITspot s. r. o.', margin + 38, 12)
+    doc.text('Hájles 1703/6, 968 01 Nová Baňa', margin + 38, 16)
+    doc.text('IČO: 56430388 · DIČ: 2122307462', margin + 38, 20)
+    doc.text('IČ DPH: SK2122307462', margin + 38, 24)
+    doc.text('info@itspot.sk · +421 908 806 691', margin + 38, 28)
 
     doc.setDrawColor(17, 24, 39)
     doc.rect(134, 10, 64, 25)
