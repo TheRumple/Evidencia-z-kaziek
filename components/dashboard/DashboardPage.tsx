@@ -2915,6 +2915,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
 
         <main className="mainPanel">
           <div
+            className={activeTab === 'kalendar' ? 'calendarDesktopHeader' : undefined}
             style={{
               ...boxStyle,
               marginBottom: 12,

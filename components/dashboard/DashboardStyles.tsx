@@ -1308,6 +1308,7 @@ export function DashboardStyles() {
 
         .simpleCalendar {
           display: grid;
+          grid-template-columns: minmax(0, 1fr);
           gap: 8px;
           min-width: 0;
         }
@@ -1343,7 +1344,8 @@ export function DashboardStyles() {
         }
 
         .simpleCalendarNavigation strong {
-          min-width: 230px;
+          min-width: 0;
+          order: 1;
           text-align: center;
           font-size: 15px;
         }
@@ -1367,7 +1369,7 @@ export function DashboardStyles() {
           font-weight: 850;
         }
 
-        .simpleCalendarSummary input {
+        .simpleCalendarJumpDate {
           min-height: 32px;
           border: 1px solid #cbd5e1;
           border-radius: 8px;
@@ -1377,12 +1379,14 @@ export function DashboardStyles() {
 
         .simpleCalendarBoard {
           padding: 0;
+          min-width: 0;
           overflow: hidden;
           border-color: #cbd5e1 !important;
           box-shadow: 0 12px 32px rgba(15, 23, 42, 0.09) !important;
         }
 
         .simpleCalendarScroller {
+          width: 100%;
           overflow-x: auto;
           overflow-y: hidden;
           max-height: none;
@@ -1760,25 +1764,56 @@ export function DashboardStyles() {
           background: #f8fafc;
           color: #365314;
           cursor: pointer;
+          display: grid;
+          place-items: center;
           font-size: 20px;
           font-weight: 900;
         }
 
         .simpleCalendarModal {
-          position: fixed;
-          inset: 0;
-          z-index: 100;
-          padding: 18px;
+          width: min(620px, calc(100% - 24px));
+          max-width: none;
+          max-height: none;
+          padding: 0;
+          border: 0;
+          border-radius: 8px;
+          background: #fff;
+          color: #0f172a;
+          overflow: hidden;
+        }
+
+        .simpleCalendarModal::backdrop {
           background: rgba(15, 23, 42, 0.55);
-          display: grid;
-          place-items: center;
         }
 
         .simpleCalendarForm {
-          width: min(620px, 100%);
-          padding: 14px;
+          width: 100%;
+          box-sizing: border-box;
+          max-height: calc(100vh - 24px);
+          max-height: calc(100dvh - 24px);
           display: grid;
+          grid-template-rows: auto minmax(0, 1fr) auto;
+        }
+
+        .simpleCalendarFormBody {
+          min-width: 0;
+          overflow-y: auto;
+          overscroll-behavior: contain;
+          padding: 12px;
+          display: grid;
+          align-content: start;
           gap: 12px;
+        }
+
+        .simpleCalendarFormBody > div,
+        .simpleCalendarFormGrid > div {
+          min-width: 0;
+        }
+
+        .simpleCalendarForm .calendarPlanInput {
+          box-sizing: border-box;
+          width: 100%;
+          min-width: 0;
         }
 
         .simpleCalendarFormHeader {
@@ -1786,6 +1821,15 @@ export function DashboardStyles() {
           justify-content: space-between;
           align-items: flex-start;
           gap: 10px;
+          padding: 12px;
+          border-bottom: 1px solid #e2e8f0;
+          align-items: center;
+        }
+
+        .simpleCalendarFormActions {
+          padding: 10px 12px;
+          border-top: 1px solid #e2e8f0;
+          background: #fff;
         }
 
         .calendarPrivateToggle {
@@ -1834,9 +1878,9 @@ export function DashboardStyles() {
           resize: vertical;
         }
 
-        @media (max-width: 900px) {
+        @media (max-width: 1200px) {
           .simpleCalendarTop {
-            grid-template-columns: 1fr auto;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
           }
 
           .simpleCalendarTop > div:first-child {
@@ -1869,51 +1913,112 @@ export function DashboardStyles() {
           }
         }
 
-        @media (max-width: 680px) {
+        @media (max-width: 768px) {
+          .calendarDesktopHeader {
+            display: none;
+          }
+
           .simpleCalendarTop {
-            grid-template-columns: 1fr;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 8px;
+            padding: 9px;
           }
 
-          .simpleCalendarTopActions,
+          .simpleCalendarHeading .sectionKicker,
+          .appleCalendarButton span,
+          .simpleCalendarSummary {
+            display: none;
+          }
+
+          .simpleCalendarTop h2 {
+            font-size: 19px;
+          }
+
+          .simpleCalendarTopActions {
+            grid-column: 2;
+            grid-row: 1;
+            flex-wrap: nowrap;
+          }
+
+          .simpleCalendarTop button,
+          .simpleCalendarFormHeader button,
+          .simpleCalendarFormActions button {
+            min-height: 44px !important;
+          }
+
+          .simpleCalendarTopActions button:first-of-type,
+          .simpleCalendarNavigation button,
+          .simpleCalendarFormHeader button {
+            min-width: 44px !important;
+          }
+
           .simpleCalendarNavigation {
-            grid-column: auto;
-            grid-row: auto;
-            justify-content: flex-start;
+            grid-column: 1 / -1;
+            grid-row: 3;
+            justify-content: center;
           }
 
-          .simpleCalendarTop > div:first-child,
           .simpleCalendarTop .workPlannerMode {
-            grid-column: auto;
-            grid-row: auto;
+            grid-column: 1 / -1;
+            grid-row: 2;
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
           }
 
           .simpleCalendarNavigation strong {
-            min-width: 0;
             width: 100%;
             order: -1;
-            text-align: left;
+          }
+
+          .simpleCalendarJumpDate {
+            min-width: 0;
+            max-width: 100%;
+            font-size: 16px;
           }
 
           .simpleCalendarToolbar {
             display: grid;
           }
 
-          .simpleCalendarScroller {
-            max-height: calc(100vh - 270px);
+          .simpleCalendarGrid.dayView {
+            grid-template-columns: 48px minmax(0, 1fr);
+            min-width: 0;
           }
 
           .simpleAgendaDay {
-            grid-template-columns: 1fr 34px;
+            grid-template-columns: minmax(0, 1fr) 44px;
           }
 
           .simpleAgendaDayHeader {
-            grid-column: 1 / -1;
+            grid-column: 1;
+            grid-row: 1;
+            min-height: 44px;
             border-right: 0;
+            border-bottom: 1px solid #dbe4ef;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+          }
+
+          .simpleAgendaAdd {
+            grid-column: 2;
+            grid-row: 1;
             border-bottom: 1px solid #dbe4ef;
           }
 
+          .simpleAgendaItems {
+            grid-column: 1 / -1;
+            grid-row: 2;
+          }
+
           .simpleAgendaItem > button:first-child {
-            grid-template-columns: 82px minmax(0, 1fr);
+            min-height: 44px;
+            grid-template-columns: 80px minmax(0, 1fr);
+            overflow-wrap: anywhere;
+          }
+
+          .simpleAgendaItem strong {
+            font-size: 14px;
           }
 
           .simpleAgendaItem small,
@@ -1922,11 +2027,24 @@ export function DashboardStyles() {
           }
 
           .simpleCalendarFormGrid {
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
           }
 
           .simpleCalendarFormGrid > div:first-child {
             grid-column: 1 / -1;
+          }
+
+          .simpleCalendarForm .calendarPlanInput {
+            font-size: 16px;
+            min-height: 44px;
+          }
+
+          .simpleCalendarForm h3 {
+            font-size: 18px;
+          }
+
+          .simpleCalendarFormActions > button {
+            flex: 1;
           }
         }
 

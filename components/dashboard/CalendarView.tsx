@@ -1,4 +1,5 @@
-import { DragEvent, PointerEvent, useMemo, useRef, useState } from 'react'
+import { DragEvent, PointerEvent, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import type { CSSProperties } from 'react'
 import type { CalendarPlan, CalendarPlanColor, Customer, Order } from '@/lib/dashboard-types'
 import { formatDate, getTodayDate } from '@/lib/dashboard-utils'
@@ -24,6 +25,17 @@ const dayStartMinutes = 7 * 60
 const dayEndMinutes = 16 * 60
 const hourHeight = 72
 const timelineHours = Array.from({ length: 10 }, (_, index) => index + 7)
+const mobileQuery = '(max-width: 768px)'
+
+function subscribeToMobileLayout(callback: () => void) {
+  const media = window.matchMedia(mobileQuery)
+  media.addEventListener('change', callback)
+  return () => media.removeEventListener('change', callback)
+}
+
+function isMobileLayout() {
+  return window.matchMedia(mobileQuery).matches
+}
 
 function toLocalDate(dateKey: string) {
   const [year, month, day] = dateKey.split('-').map(Number)
@@ -150,7 +162,9 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
   const today = getTodayDate()
   const [selectedDate, setSelectedDate] = useState(today)
   const [weekStart, setWeekStart] = useState(() => getMonday(today))
-  const [viewMode, setViewMode] = useState<'week' | 'day' | 'agenda'>('week')
+  const isMobile = useSyncExternalStore(subscribeToMobileLayout, isMobileLayout, () => false)
+  const [chosenView, setViewMode] = useState<'week' | 'day' | 'agenda' | null>(null)
+  const viewMode = chosenView ?? (isMobile ? 'agenda' : 'week')
   const [planDate, setPlanDate] = useState(today)
   const [planStart, setPlanStart] = useState('08:00')
   const [planEnd, setPlanEnd] = useState('09:00')
@@ -165,8 +179,13 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
   const [dragOverDate, setDragOverDate] = useState('')
   const [editingPlanId, setEditingPlanId] = useState('')
   const [isFormOpen, setIsFormOpen] = useState(false)
+  const formDialog = useRef<HTMLDialogElement>(null)
   const [timeSelection, setTimeSelection] = useState<{ dateKey: string; anchor: number; start: number; end: number } | null>(null)
   const timeSelectionRef = useRef<typeof timeSelection>(null)
+
+  useEffect(() => {
+    if (isFormOpen && formDialog.current && !formDialog.current.open) formDialog.current.showModal()
+  }, [isFormOpen])
 
   const workWeekDays = getWeekDays(weekStart, 5)
   const fullWeekDays = getWeekDays(weekStart, 7)
@@ -366,26 +385,27 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
 
   return (
     <div className="simpleCalendar">
-      <section className="simpleCalendarTop" style={boxStyle}>
-        <div><div className="sectionKicker">Pracovný plán</div><h2>Kalendár</h2></div>
+      <section className="simpleCalendarTop" style={{ ...boxStyle, padding: undefined }}>
+        <div className="simpleCalendarHeading"><div className="sectionKicker">Pracovný plán</div><h2>Kalendár</h2></div>
         <div className="workPlannerMode">
-          {[['week', 'Týždeň'], ['day', 'Deň'], ['agenda', 'Program']].map(([mode, label]) => <button key={mode} type="button" className={viewMode === mode ? 'active' : ''} onClick={() => setViewMode(mode as typeof viewMode)}>{label}</button>)}
+          {([['week', 'Týždeň'], ['day', 'Deň'], ['agenda', 'Program']] as const).map(([mode, label]) => <button key={mode} type="button" aria-pressed={viewMode === mode} className={viewMode === mode ? 'active' : ''} onClick={() => setViewMode(mode)}>{label}</button>)}
         </div>
         <div className="simpleCalendarNavigation">
-          <button type="button" style={buttonStyle} onClick={() => movePeriod(-1)} title={viewMode === 'day' ? 'Predošlý deň' : 'Predošlý týždeň'}>‹</button>
-          <button type="button" style={buttonStyle} onClick={() => { setWeekStart(getMonday(today)); setSelectedDate(today); setPlanDate(today) }}>Dnes</button>
-          <button type="button" style={buttonStyle} onClick={() => movePeriod(1)} title={viewMode === 'day' ? 'Ďalší deň' : 'Ďalší týždeň'}>›</button>
           <strong>{viewMode === 'day' ? formatDate(selectedDate) : getWeekLabel(weekStart)}</strong>
+          <button type="button" style={buttonStyle} onClick={() => movePeriod(-1)} aria-label={viewMode === 'day' ? 'Predošlý deň' : 'Predošlý týždeň'}><ChevronLeft size={17}/></button>
+          <button type="button" style={buttonStyle} onClick={() => { setWeekStart(getMonday(today)); setSelectedDate(today); setPlanDate(today) }}>Dnes</button>
+          <button type="button" style={buttonStyle} onClick={() => movePeriod(1)} aria-label={viewMode === 'day' ? 'Ďalší deň' : 'Ďalší týždeň'}><ChevronRight size={17}/></button>
+          {viewMode === 'day' && <input className="simpleCalendarJumpDate" type="date" aria-label="Prejsť na deň" value={selectedDate} onChange={(event) => { if (event.target.value) chooseDate(event.target.value) }} />}
         </div>
         <div className="simpleCalendarTopActions">
-          <div className="simpleCalendarSummary"><span><strong>{weekPlans.length}</strong> položiek</span>{viewMode === 'day' && <input type="date" value={selectedDate} onChange={(event) => chooseDate(event.target.value)} />}</div>
+          <div className="simpleCalendarSummary"><span><strong>{weekPlans.length}</strong> položiek</span></div>
           <AppleCalendarSubscription boxStyle={boxStyle} buttonStyle={buttonStyle}/>
-          <button type="button" style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }} onClick={() => openNewPlan()}>+ Pridať</button>
+          <button type="button" style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }} onClick={() => openNewPlan()}><Plus size={16}/> Pridať</button>
         </div>
       </section>
 
       {viewMode !== 'agenda' ? (
-        <section className="simpleCalendarBoard" style={boxStyle}>
+        <section className="simpleCalendarBoard" style={{ ...boxStyle, padding: 0 }}>
           <div className="simpleCalendarScroller">
             <div className={`simpleCalendarGrid${viewMode === 'day' ? ' dayView' : ''}`}>
               <div className="simpleCalendarCorner">Čas</div>
@@ -399,22 +419,23 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
           </div>
         </section>
       ) : (
-        <section className="simpleAgenda" style={boxStyle}>
+        <section className="simpleAgenda" style={{ ...boxStyle, padding: undefined }}>
           {fullWeekDays.map((dateKey, index) => {
             const plans = plansByDate[dateKey] || []
-            return <div key={dateKey} className={`simpleAgendaDay${dateKey === today ? ' today' : ''}`}><button type="button" className="simpleAgendaDayHeader" onClick={() => { chooseDate(dateKey); setViewMode('day') }}><span>{dayNames[index]}</span><strong>{formatDate(dateKey)}</strong></button><div className="simpleAgendaItems">{plans.length ? plans.map(renderAgendaPlan) : <span className="simpleAgendaEmpty">Bez programu</span>}</div><button type="button" className="simpleAgendaAdd" onClick={() => openNewPlan(dateKey)}>+</button></div>
+            return <div key={dateKey} className={`simpleAgendaDay${dateKey === today ? ' today' : ''}`}><button type="button" className="simpleAgendaDayHeader" onClick={() => { chooseDate(dateKey); setViewMode('day') }}><span>{dayNames[index]}</span><strong>{formatDate(dateKey)}</strong></button><div className="simpleAgendaItems">{plans.length ? plans.map(renderAgendaPlan) : <span className="simpleAgendaEmpty">Bez programu</span>}</div><button type="button" className="simpleAgendaAdd" aria-label={`Pridať úlohu na ${formatDate(dateKey)}`} onClick={() => openNewPlan(dateKey)}><Plus size={18}/></button></div>
           })}
         </section>
       )}
 
       {isFormOpen && (
-        <div className="simpleCalendarModal" role="dialog" aria-modal="true" aria-label={editingPlanId ? 'Upraviť položku kalendára' : 'Pridať do kalendára'}>
-          <form className="simpleCalendarForm" style={boxStyle} onSubmit={(event) => { event.preventDefault(); void submitPlan() }}>
-            <div className="simpleCalendarFormHeader"><div><div className="sectionKicker">{editingPlanId ? 'Úprava plánu' : 'Nová položka'}</div><h3>{editingPlanId ? 'Upraviť položku' : 'Pridať do kalendára'}</h3></div><button type="button" style={buttonStyle} onClick={() => clearForm(true)} title="Zavrieť">×</button></div>
+        <dialog ref={formDialog} className="simpleCalendarModal" aria-labelledby="calendar-form-title" onCancel={(event) => { event.preventDefault(); if (!savingPlan) clearForm(true) }}>
+          <form className="simpleCalendarForm" style={{ ...boxStyle, padding: 0, border: 0, borderRadius: 0 }} onSubmit={(event) => { event.preventDefault(); void submitPlan() }}>
+            <div className="simpleCalendarFormHeader"><h3 id="calendar-form-title">{editingPlanId ? 'Upraviť položku' : 'Pridať do kalendára'}</h3><button type="button" style={buttonStyle} disabled={savingPlan} onClick={() => clearForm(true)} aria-label="Zavrieť"><X size={18}/></button></div>
+            <div className="simpleCalendarFormBody">
             <label className="calendarPrivateToggle"><input type="checkbox" checked={isPrivate} onChange={(event) => { const checked = event.target.checked; setIsPrivate(checked); if (checked) { setSelectedOrderId(''); setSelectedCustomerId('') } }}/><span><strong>Súkromná položka</strong><small>Bez zákazníka a bez zákazky, v kalendári bude označená vlastnou farbou.</small></span></label>
             {!editingPlanId && <div><label className="calendarPlanLabel" htmlFor="calendar-order">Zákazka (voliteľné)</label><select id="calendar-order" className="calendarPlanInput" value={selectedOrderId} disabled={isPrivate} onChange={(event) => { const orderId = event.target.value; setSelectedOrderId(orderId); const order = orderMap.get(orderId); if (order) setSelectedCustomerId(order.customer_id) }}><option value="">Bez zákazky</option>{activeOrders.map((order) => <option key={order.id} value={order.id}>{order.nazov} – {getCustomerName(order.customer_id)}</option>)}</select></div>}
             <div><label className="calendarPlanLabel" htmlFor="calendar-customer">Zákazník (voliteľné)</label><select id="calendar-customer" className="calendarPlanInput" value={selectedCustomerId} disabled={isPrivate || Boolean(selectedOrderId)} onChange={(event) => { const customerId = event.target.value; setSelectedCustomerId(customerId); if (customerId && !taskTitle.trim()) setTaskTitle('Stretnutie') }}><option value="">Interná položka bez zákazníka</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.nazov}</option>)}</select></div>
-            {(!selectedOrderId || editingPlanId) && <div><label className="calendarPlanLabel" htmlFor="calendar-title">Názov</label><input id="calendar-title" className="calendarPlanInput" value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} placeholder="Napr. servis kamier" autoFocus required={!selectedOrderId} /></div>}
+            {(!selectedOrderId || editingPlanId) && <div><label className="calendarPlanLabel" htmlFor="calendar-title">Názov</label><input id="calendar-title" className="calendarPlanInput" value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} placeholder="Napr. servis kamier" required={!selectedOrderId} /></div>}
             <div className="simpleCalendarFormGrid"><div><label className="calendarPlanLabel" htmlFor="calendar-date">Deň</label><input id="calendar-date" className="calendarPlanInput" type="date" value={planDate} onChange={(event) => setPlanDate(event.target.value)} required /></div><div><label className="calendarPlanLabel" htmlFor="calendar-start">Od</label><input id="calendar-start" className="calendarPlanInput" type="time" value={planStart} onChange={(event) => setPlanStart(event.target.value)} /></div><div><label className="calendarPlanLabel" htmlFor="calendar-end">Do</label><input id="calendar-end" className="calendarPlanInput" type="time" value={planEnd} onChange={(event) => setPlanEnd(event.target.value)} /></div></div>
             <div><label className="calendarPlanLabel" htmlFor="calendar-note">Poznámka alebo miesto</label><textarea id="calendar-note" className="calendarPlanInput simpleCalendarTextarea" value={taskNote} onChange={(event) => setTaskNote(event.target.value)} /></div>
             <div role="group" aria-labelledby="calendar-color-label">
@@ -429,9 +450,10 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
               </div>
             </div>
             {saveError && <p role="alert" style={{ margin: 0, color: '#b91c1c' }}>{saveError}</p>}
+            </div>
             <div className="simpleCalendarFormActions"><button type="button" style={buttonStyle} disabled={savingPlan} onClick={() => clearForm(true)}>Zrušiť</button><button type="submit" disabled={savingPlan} style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }}>{editingPlanId ? 'Uložiť zmenu' : 'Pridať do plánu'}</button></div>
           </form>
-        </div>
+        </dialog>
       )}
     </div>
   )

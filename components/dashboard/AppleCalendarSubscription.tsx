@@ -43,7 +43,7 @@ export function AppleCalendarSubscription({ buttonStyle, boxStyle }: { buttonSty
   }
 
   return <>
-    <button type="button" style={buttonStyle} disabled={busy} onClick={() => { setUrl(''); dialog.current?.showModal(); void manage('get') }}><CalendarPlus size={16}/> Apple Kalendár</button>
+    <button type="button" className="appleCalendarButton" aria-label="Apple Kalendár" title="Apple Kalendár" style={buttonStyle} disabled={busy} onClick={() => { setUrl(''); dialog.current?.showModal(); void manage('get') }}><CalendarPlus size={17}/><span>Apple Kalendár</span></button>
     <dialog ref={dialog} aria-labelledby="apple-calendar-title" style={{ ...boxStyle, width: 'min(440px, calc(100% - 28px))', padding: 16, boxSizing: 'border-box', color: '#0f172a' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <h3 id="apple-calendar-title" style={{ margin: 0 }}>Apple Kalendár</h3>
