@@ -1,10 +1,11 @@
 import { DragEvent, PointerEvent, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import type { CalendarPlan, Customer, Order } from '@/lib/dashboard-types'
+import type { CalendarPlan, CalendarPlanColor, Customer, Order } from '@/lib/dashboard-types'
 import { formatDate, getTodayDate } from '@/lib/dashboard-utils'
+import { AppleCalendarSubscription } from './AppleCalendarSubscription'
 
 type CalendarViewProps = {
-  addCalendarPlan: (input: { orderId?: string; customerId?: string; title?: string; planDate: string; startTime: string; endTime: string; note: string; isPrivate: boolean }) => Promise<void>
+  addCalendarPlan: (input: { orderId?: string; customerId?: string; title?: string; planDate: string; startTime: string; endTime: string; note: string; isPrivate: boolean; color?: CalendarPlanColor }) => Promise<boolean>
   boxStyle: CSSProperties
   buttonStyle: CSSProperties
   calendarPlans: CalendarPlan[]
@@ -13,7 +14,7 @@ type CalendarViewProps = {
   getCustomerName: (customerId: string) => string
   orders: Order[]
   startEditOrder: (order: Order) => void
-  updateCalendarPlan: (planId: string, changes: Partial<Pick<CalendarPlan, 'order_id' | 'customer_id' | 'plan_date' | 'start_time' | 'end_time' | 'note' | 'title' | 'is_private'>>) => Promise<void>
+  updateCalendarPlan: (planId: string, changes: Partial<Pick<CalendarPlan, 'order_id' | 'customer_id' | 'plan_date' | 'start_time' | 'end_time' | 'note' | 'title' | 'is_private' | 'color'>>) => Promise<boolean>
 }
 
 const dayNames = ['Pondelok', 'Utorok', 'Streda', 'Štvrtok', 'Piatok', 'Sobota', 'Nedeľa']
@@ -104,6 +105,14 @@ const customerAccents: PlanAccent[] = [
 
 const internalAccent = { border: '#64748b', bg: '#f1f5f9', color: '#334155' }
 const privateAccent = { border: '#e11d48', bg: '#fff1f2', color: '#be123c' }
+const manualAccents: Record<CalendarPlanColor, { label: string; accent: PlanAccent }> = {
+  blue: { label: 'Modrá', accent: customerAccents[0] },
+  green: { label: 'Zelená', accent: customerAccents[1] },
+  orange: { label: 'Oranžová', accent: customerAccents[2] },
+  purple: { label: 'Fialová', accent: customerAccents[3] },
+  red: { label: 'Červená', accent: customerAccents[9] },
+  teal: { label: 'Tyrkysová', accent: customerAccents[4] },
+}
 
 function customerHash(customerId: string) {
   let hash = 0
@@ -150,6 +159,9 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
   const [taskTitle, setTaskTitle] = useState('')
   const [taskNote, setTaskNote] = useState('')
   const [isPrivate, setIsPrivate] = useState(false)
+  const [color, setColor] = useState<CalendarPlanColor | ''>('')
+  const [savingPlan, setSavingPlan] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [dragOverDate, setDragOverDate] = useState('')
   const [editingPlanId, setEditingPlanId] = useState('')
   const [isFormOpen, setIsFormOpen] = useState(false)
@@ -195,6 +207,8 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
     setTaskTitle('')
     setTaskNote('')
     setIsPrivate(false)
+    setColor('')
+    setSaveError('')
     if (close) setIsFormOpen(false)
   }
 
@@ -209,14 +223,15 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
 
   async function savePlan() {
     const order = selectedOrderId ? orderMap.get(selectedOrderId) : null
-    await addCalendarPlan({ orderId: isPrivate ? undefined : selectedOrderId || undefined, customerId: isPrivate ? undefined : order?.customer_id || selectedCustomerId || undefined, title: selectedOrderId && !isPrivate ? undefined : taskTitle, planDate, startTime: planStart, endTime: planEnd, note: taskNote, isPrivate })
-    clearForm(true)
+    const saved = await addCalendarPlan({ orderId: isPrivate ? undefined : selectedOrderId || undefined, customerId: isPrivate ? undefined : order?.customer_id || selectedCustomerId || undefined, title: selectedOrderId && !isPrivate ? undefined : taskTitle, planDate, startTime: planStart, endTime: planEnd, note: taskNote, isPrivate, color: color || undefined })
+    if (saved) clearForm(true)
+    else setSaveError('Úloha sa neuložila. Skontroluj údaje a skús to znova.')
   }
 
   async function saveEditedPlan() {
     if (!editingPlanId) return
     const originalPlan = calendarPlans.find((plan) => plan.id === editingPlanId)
-    await updateCalendarPlan(editingPlanId, {
+    const saved = await updateCalendarPlan(editingPlanId, {
       ...(isPrivate ? { order_id: null } : {}),
       customer_id: isPrivate ? null : selectedCustomerId || null,
       plan_date: planDate,
@@ -224,14 +239,30 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
       end_time: planEnd || null,
       title: taskTitle.trim() || null,
       note: taskNote.trim() || null,
+      ...((color || originalPlan?.color) ? { color: color || null } : {}),
       ...((isPrivate || originalPlan?.is_private) ? { is_private: isPrivate } : {}),
     })
-    clearForm(true)
+    if (saved) clearForm(true)
+    else setSaveError('Zmena sa neuložila. Skús to znova.')
+  }
+
+  async function submitPlan() {
+    if (savingPlan) return
+    setSavingPlan(true)
+    setSaveError('')
+    try {
+      await (editingPlanId ? saveEditedPlan() : savePlan())
+    } catch {
+      setSaveError('Úloha sa neuložila. Skús to znova.')
+    } finally {
+      setSavingPlan(false)
+    }
   }
 
   function startEditPlan(plan: CalendarPlan) {
     const order = plan.order_id ? orderMap.get(plan.order_id) : null
     setEditingPlanId(plan.id)
+    setSaveError('')
     setSelectedOrderId('')
     setSelectedCustomerId(plan.customer_id || order?.customer_id || '')
     setTaskTitle(plan.title || order?.nazov || '')
@@ -240,6 +271,7 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
     setPlanEnd(plan.end_time?.slice(0, 5) || '09:00')
     setTaskNote(plan.note || '')
     setIsPrivate(Boolean(plan.is_private))
+    setColor(plan.color || '')
     setIsFormOpen(true)
   }
 
@@ -302,7 +334,7 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
     const title = order?.nazov || plan.title || 'Úloha'
     const customerId = order?.customer_id || plan.customer_id
     const customer = customerId ? getCustomerName(customerId) : ''
-    const accent = getPlanAccent(customerId, plan.is_private, customerAccentMap)
+    const accent = (plan.color && manualAccents[plan.color]?.accent) || getPlanAccent(customerId, plan.is_private, customerAccentMap)
     const rawStart = timeToMinutes(plan.start_time) ?? dayStartMinutes
     const rawEnd = timeToMinutes(plan.end_time) ?? rawStart + 60
     const start = Math.max(dayStartMinutes, Math.min(dayEndMinutes - 30, rawStart))
@@ -323,7 +355,7 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
     const order = plan.order_id ? orderMap.get(plan.order_id) : null
     const title = order?.nazov || plan.title || 'Úloha'
     const customerId = order?.customer_id || plan.customer_id
-    const accent = getPlanAccent(customerId, plan.is_private, customerAccentMap)
+    const accent = (plan.color && manualAccents[plan.color]?.accent) || getPlanAccent(customerId, plan.is_private, customerAccentMap)
     return (
       <div key={plan.id} className="simpleAgendaItem" style={{ borderLeftColor: accent.border }}>
         <button type="button" onClick={() => startEditPlan(plan)}><span>{getTimeRange(plan)}</span><strong>{title}</strong>{plan.is_private ? <small style={{ color: privateAccent.color }}>Súkromné</small> : customerId && <small>{getCustomerName(customerId)}</small>}{plan.note && <em>{plan.note}</em>}</button>
@@ -347,6 +379,7 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
         </div>
         <div className="simpleCalendarTopActions">
           <div className="simpleCalendarSummary"><span><strong>{weekPlans.length}</strong> položiek</span>{viewMode === 'day' && <input type="date" value={selectedDate} onChange={(event) => chooseDate(event.target.value)} />}</div>
+          <AppleCalendarSubscription boxStyle={boxStyle} buttonStyle={buttonStyle}/>
           <button type="button" style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }} onClick={() => openNewPlan()}>+ Pridať</button>
         </div>
       </section>
@@ -376,7 +409,7 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
 
       {isFormOpen && (
         <div className="simpleCalendarModal" role="dialog" aria-modal="true" aria-label={editingPlanId ? 'Upraviť položku kalendára' : 'Pridať do kalendára'}>
-          <form className="simpleCalendarForm" style={boxStyle} onSubmit={(event) => { event.preventDefault(); void (editingPlanId ? saveEditedPlan() : savePlan()) }}>
+          <form className="simpleCalendarForm" style={boxStyle} onSubmit={(event) => { event.preventDefault(); void submitPlan() }}>
             <div className="simpleCalendarFormHeader"><div><div className="sectionKicker">{editingPlanId ? 'Úprava plánu' : 'Nová položka'}</div><h3>{editingPlanId ? 'Upraviť položku' : 'Pridať do kalendára'}</h3></div><button type="button" style={buttonStyle} onClick={() => clearForm(true)} title="Zavrieť">×</button></div>
             <label className="calendarPrivateToggle"><input type="checkbox" checked={isPrivate} onChange={(event) => { const checked = event.target.checked; setIsPrivate(checked); if (checked) { setSelectedOrderId(''); setSelectedCustomerId('') } }}/><span><strong>Súkromná položka</strong><small>Bez zákazníka a bez zákazky, v kalendári bude označená vlastnou farbou.</small></span></label>
             {!editingPlanId && <div><label className="calendarPlanLabel" htmlFor="calendar-order">Zákazka (voliteľné)</label><select id="calendar-order" className="calendarPlanInput" value={selectedOrderId} disabled={isPrivate} onChange={(event) => { const orderId = event.target.value; setSelectedOrderId(orderId); const order = orderMap.get(orderId); if (order) setSelectedCustomerId(order.customer_id) }}><option value="">Bez zákazky</option>{activeOrders.map((order) => <option key={order.id} value={order.id}>{order.nazov} – {getCustomerName(order.customer_id)}</option>)}</select></div>}
@@ -384,7 +417,19 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
             {(!selectedOrderId || editingPlanId) && <div><label className="calendarPlanLabel" htmlFor="calendar-title">Názov</label><input id="calendar-title" className="calendarPlanInput" value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} placeholder="Napr. servis kamier" autoFocus required={!selectedOrderId} /></div>}
             <div className="simpleCalendarFormGrid"><div><label className="calendarPlanLabel" htmlFor="calendar-date">Deň</label><input id="calendar-date" className="calendarPlanInput" type="date" value={planDate} onChange={(event) => setPlanDate(event.target.value)} required /></div><div><label className="calendarPlanLabel" htmlFor="calendar-start">Od</label><input id="calendar-start" className="calendarPlanInput" type="time" value={planStart} onChange={(event) => setPlanStart(event.target.value)} /></div><div><label className="calendarPlanLabel" htmlFor="calendar-end">Do</label><input id="calendar-end" className="calendarPlanInput" type="time" value={planEnd} onChange={(event) => setPlanEnd(event.target.value)} /></div></div>
             <div><label className="calendarPlanLabel" htmlFor="calendar-note">Poznámka alebo miesto</label><textarea id="calendar-note" className="calendarPlanInput simpleCalendarTextarea" value={taskNote} onChange={(event) => setTaskNote(event.target.value)} /></div>
-            <div className="simpleCalendarFormActions"><button type="button" style={buttonStyle} onClick={() => clearForm(true)}>Zrušiť</button><button type="submit" style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }}>{editingPlanId ? 'Uložiť zmenu' : 'Pridať do plánu'}</button></div>
+            <div role="group" aria-labelledby="calendar-color-label">
+              <span id="calendar-color-label" className="calendarPlanLabel">Farba úlohy</span>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 7 }}>
+                <button type="button" style={{ ...buttonStyle, background: color === '' ? '#e2e8f0' : '#fff' }} aria-pressed={color === ''} onClick={() => setColor('')}>Automaticky</button>
+                {(Object.keys(manualAccents) as CalendarPlanColor[]).map((value) => {
+                  const { label, accent } = manualAccents[value]
+                  return <button key={value} type="button" aria-label={label} title={label} aria-pressed={color === value} onClick={() => setColor(value)}
+                    style={{ width: 30, height: 30, borderRadius: '50%', border: '2px solid #fff', background: accent.border, cursor: 'pointer', boxShadow: color === value ? '0 0 0 2px #0f172a' : '0 0 0 1px #94a3b8' }} />
+                })}
+              </div>
+            </div>
+            {saveError && <p role="alert" style={{ margin: 0, color: '#b91c1c' }}>{saveError}</p>}
+            <div className="simpleCalendarFormActions"><button type="button" style={buttonStyle} disabled={savingPlan} onClick={() => clearForm(true)}>Zrušiť</button><button type="submit" disabled={savingPlan} style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }}>{editingPlanId ? 'Uložiť zmenu' : 'Pridať do plánu'}</button></div>
           </form>
         </div>
       )}

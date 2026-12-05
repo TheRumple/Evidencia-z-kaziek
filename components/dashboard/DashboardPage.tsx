@@ -14,7 +14,7 @@ import { CustomersView } from '@/components/dashboard/CustomersView'
 import { OrdersView } from '@/components/dashboard/OrdersView'
 import { DashboardModals } from '@/components/dashboard/DashboardModals'
 import { WorkspaceOverview } from '@/components/dashboard/WorkspaceOverview'
-import type { CalendarPlan, Customer, CustomerContact, CustomerContactCustomer, CustomerUpdate, DeliveryProtocol, Employee, Notice, Order, OrderSubtask, WorkLog } from '@/lib/dashboard-types'
+import type { CalendarPlan, CalendarPlanColor, Customer, CustomerContact, CustomerContactCustomer, CustomerUpdate, DeliveryProtocol, Employee, Notice, Order, OrderSubtask, WorkLog } from '@/lib/dashboard-types'
 import {
   AKTIVNE_STATUSY,
   STATUSY,
@@ -560,16 +560,17 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
     endTime: string
     note: string
     isPrivate: boolean
+    color?: CalendarPlanColor
   }) {
-    if (!userId) return
+    if (!userId) return false
     if (!input.planDate) {
       setNotice({ type: 'error', text: 'Vyber dátum plánu.' })
-      return
+      return false
     }
 
     if (!input.orderId && !input.title?.trim()) {
       setNotice({ type: 'error', text: 'Vyber zákazku alebo zadaj názov úlohy.' })
-      return
+      return false
     }
 
     const { data, error } = await supabase
@@ -585,6 +586,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
           end_time: input.endTime || null,
           note: input.note.trim() || null,
           ...(input.isPrivate ? { is_private: true } : {}),
+          ...(input.color ? { color: input.color } : {}),
         },
       ])
       .select()
@@ -593,7 +595,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
     if (error) {
       const missingPrivateColumn = input.isPrivate && (error.code === 'PGRST204' || error.message.includes('is_private'))
       setNotice({ type: 'error', text: missingPrivateColumn ? 'Pre súkromné položky spusti v Supabase skript scripts/supabase-calendar-private.sql.' : `Plán sa neuložil: ${error.message}` })
-      return
+      return false
     }
 
     setCalendarPlans((current) =>
@@ -602,6 +604,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
       )
     )
     setNotice({ type: 'success', text: 'Plán bol uložený do kalendára.' })
+    return true
   }
 
   async function deleteCalendarPlan(planId: string) {
@@ -620,7 +623,8 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
     setNotice({ type: 'success', text: 'Položka bola zmazaná z kalendára.' })
   }
 
-  async function updateCalendarPlan(planId: string, changes: Partial<Pick<CalendarPlan, 'order_id' | 'customer_id' | 'plan_date' | 'start_time' | 'end_time' | 'note' | 'title' | 'is_private'>>) {
+  async function updateCalendarPlan(planId: string, changes: Partial<Pick<CalendarPlan, 'order_id' | 'customer_id' | 'plan_date' | 'start_time' | 'end_time' | 'note' | 'title' | 'is_private' | 'color'>>) {
+    if (!userId) return false
     const previous = calendarPlans
     setCalendarPlans((current) =>
       current
@@ -639,6 +643,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
         note: changes.note,
         title: changes.title,
         is_private: changes.is_private,
+        color: changes.color,
       })
       .eq('id', planId)
       .eq('user_id', userId)
@@ -647,10 +652,11 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
       setCalendarPlans(previous)
       const missingPrivateColumn = changes.is_private !== undefined && (error.code === 'PGRST204' || error.message.includes('is_private'))
       setNotice({ type: 'error', text: missingPrivateColumn ? 'Pre súkromné položky spusti v Supabase skript scripts/supabase-calendar-private.sql.' : `Plán sa neupravil: ${error.message}` })
-      return
+      return false
     }
 
     setNotice({ type: 'success', text: 'Plán bol upravený.' })
+    return true
   }
 
   function resetAddCustomerForm() {

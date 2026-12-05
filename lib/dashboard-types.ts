@@ -92,6 +92,8 @@ export type WorkLog = {
   created_at?: string
 }
 
+export type CalendarPlanColor = 'blue' | 'green' | 'orange' | 'purple' | 'red' | 'teal'
+
 export type CalendarPlan = {
   id: string
   user_id: string
@@ -103,6 +105,7 @@ export type CalendarPlan = {
   end_time: string | null
   note: string | null
   is_private: boolean
+  color?: CalendarPlanColor | null
   created_at?: string
 }
 
