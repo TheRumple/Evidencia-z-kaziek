@@ -18,6 +18,7 @@ export function AppleCalendarSubscription({ buttonStyle, boxStyle, plans, orderM
   const [failed, setFailed] = useState(false)
   const [feedIds, setFeedIds] = useState<Set<string> | null>(null)
   const [checkingFeed, setCheckingFeed] = useState(false)
+  const [includePrivate, setIncludePrivate] = useState<boolean | null>(null)
   const recentPlans = feedIds && [...plans]
     .sort((a, b) => (b.created_at || b.plan_date).localeCompare(a.created_at || a.plan_date))
     .slice(0, 8)
@@ -27,6 +28,7 @@ export function AppleCalendarSubscription({ buttonStyle, boxStyle, plans, orderM
     setFailed(false)
     setMessage('')
     setFeedIds(null)
+    setIncludePrivate(null)
     try {
       const { data, error } = await supabase.rpc('manage_calendar_subscription', { operation })
       if (error) {
@@ -37,10 +39,33 @@ export function AppleCalendarSubscription({ buttonStyle, boxStyle, plans, orderM
         return
       }
       setUrl(data ? new URL(`/api/calendar/work.ics?token=${data}`, window.location.origin).href : '')
+      if (data) {
+        const privacy = await supabase.rpc('calendar_subscription_privacy')
+        if (typeof privacy.data === 'boolean') setIncludePrivate(privacy.data)
+        else setMessage(privacy.error?.code === 'PGRST202'
+          ? 'Pre súkromné úlohy spusti v Supabase skript supabase-calendar-private-subscription.sql.'
+          : 'Nastavenie súkromných úloh sa nepodarilo načítať.')
+      }
       if (operation === 'revoke') setMessage('Odkaz bol zrušený.')
     } catch {
       setFailed(true)
       setMessage('Odber sa nepodarilo spravovať. Skús to znova.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function savePrivacy(checked: boolean) {
+    setBusy(true)
+    setMessage('')
+    setFeedIds(null)
+    try {
+      const { data, error } = await supabase.rpc('calendar_subscription_privacy', { include_private_events: checked })
+      if (error || typeof data !== 'boolean') throw new Error('Privacy setting was not saved')
+      setIncludePrivate(data)
+      setMessage(data ? 'Odber zahŕňa aj súkromné úlohy.' : 'Odber už nezahŕňa súkromné úlohy.')
+    } catch {
+      setMessage('Nastavenie sa nepodarilo uložiť. Skús to znova.')
     } finally {
       setBusy(false)
     }
@@ -89,8 +114,12 @@ export function AppleCalendarSubscription({ buttonStyle, boxStyle, plans, orderM
         <h3 id="apple-calendar-title" style={{ margin: 0 }}>Apple Kalendár</h3>
         <button type="button" style={buttonStyle} aria-label="Zavrieť" onClick={() => dialog.current?.close()}><X size={18}/></button>
       </div>
-      <p>Odber obsahuje názvy a termíny pracovných úloh. Súkromné úlohy a poznámky sa nezdieľajú.</p>
+      <p>Odber obsahuje názvy a termíny úloh, bez poznámok.</p>
       {url && <>
+        {includePrivate !== null && <label style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 44 }}>
+          <input type="checkbox" checked={includePrivate} disabled={busy || checkingFeed} onChange={(event) => void savePrivacy(event.target.checked)}/>
+          Zahrnúť súkromné úlohy
+        </label>}
         <input aria-label="Odkaz na odber" value={url} readOnly onFocus={(event) => event.target.select()} style={{ width: '100%', boxSizing: 'border-box', padding: 8, marginBottom: 8 }}/>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <a style={buttonStyle} href={url.replace(/^https?:/, 'webcal:')}><ExternalLink size={15}/> Pridať do Apple Kalendára</a>
@@ -98,7 +127,7 @@ export function AppleCalendarSubscription({ buttonStyle, boxStyle, plans, orderM
           <button type="button" style={buttonStyle} disabled={busy || checkingFeed} onClick={() => { if (window.confirm('Zrušiť odkaz na odber kalendára?')) void manage('revoke') }}><Link2Off size={15}/> Zrušiť odber</button>
           <button type="button" style={buttonStyle} disabled={busy || checkingFeed} onClick={() => void checkFeed()}><RefreshCw size={15}/> Skontrolovať odber</button>
         </div>
-        <p>Odkaz nezdieľaj. Kto ho má, môže vidieť pracovné termíny.</p>
+        <p>Odkaz nezdieľaj. Kto ho má, môže vidieť všetky úlohy zahrnuté v odbere.</p>
       </>}
       {!url && !failed && <button type="button" style={buttonStyle} disabled={busy} onClick={() => void manage('create')}><CalendarPlus size={15}/> Vytvoriť odkaz</button>}
       {busy && <p role="status">Načítavam…</p>}
@@ -110,7 +139,7 @@ export function AppleCalendarSubscription({ buttonStyle, boxStyle, plans, orderM
           <ul style={{ margin: 0, paddingLeft: 20 }}>
             {recentPlans.map((plan) => <li key={plan.id} style={{ marginBottom: 6 }}>
               {formatDate(plan.plan_date)} · {(plan.order_id && orderMap.get(plan.order_id)?.nazov) || plan.title || 'Úloha'}
-              <br/><strong>{feedIds.has(plan.id.toLowerCase()) ? 'V odbere' : plan.is_private ? 'Súkromná, mimo odberu' : 'Chýba v odbere'}</strong>
+              <br/><strong>{feedIds.has(plan.id.toLowerCase()) ? 'V odbere' : plan.is_private && includePrivate !== true ? 'Súkromná, mimo odberu' : 'Chýba v odbere'}</strong>
             </li>)}
           </ul>
         </>}
