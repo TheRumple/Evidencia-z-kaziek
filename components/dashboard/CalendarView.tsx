@@ -399,7 +399,7 @@ export function CalendarView({ addCalendarPlan, boxStyle, buttonStyle, calendarP
         </div>
         <div className="simpleCalendarTopActions">
           <div className="simpleCalendarSummary"><span><strong>{weekPlans.length}</strong> položiek</span></div>
-          <AppleCalendarSubscription boxStyle={boxStyle} buttonStyle={buttonStyle}/>
+          <AppleCalendarSubscription boxStyle={boxStyle} buttonStyle={buttonStyle} plans={calendarPlans} orderMap={orderMap}/>
           <button type="button" style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }} onClick={() => openNewPlan()}><Plus size={16}/> Pridať</button>
         </div>
       </section>
