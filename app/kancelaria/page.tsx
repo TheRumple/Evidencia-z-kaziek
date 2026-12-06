@@ -271,12 +271,12 @@ export default function OfficeDashboardPage() {
             <div className={styles.sectionHeading}><h2 id="office-tasks">Na vybavenie</h2></div>
             <ul className={styles.taskList}>
               {([
-                ['Dokončené na fakturáciu', stats.ready, '/zakazky', '#86efac'],
-                ['Zákazky po termíne', stats.overdue, '/zakazky', '#fca5a5'],
-                ['Čaká na materiál', stats.waiting, '/zakazky', '#fdba74'],
-                ['Revízie do 30 dní', stats.revisionsDue, '/revizie', '#fcd34d'],
                 ['Aktívne zákazky', stats.active, '/zakazky', '#93c5fd'],
                 ['Rozpracované', stats.inProgress, '/zakazky', '#c4b5fd'],
+                ['Čaká na materiál', stats.waiting, '/zakazky', '#fdba74'],
+                ['Zákazky po termíne', stats.overdue, '/zakazky', '#fca5a5'],
+                ['Revízie do 30 dní', stats.revisionsDue, '/revizie', '#fcd34d'],
+                ['Dokončené na fakturáciu', stats.ready, '/zakazky', '#86efac'],
               ] as const).map(([label, count, href, accent]) => (
                 <li key={label} style={{ '--accent': accent } as CSSProperties}>
                   <Link href={String(href)}><span>{label}</span><strong>{count ?? '—'}</strong></Link>
