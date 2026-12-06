@@ -275,13 +275,14 @@ export default function OfficeDashboardPage() {
                 ['Zákazky po termíne', stats.overdue, '/zakazky', '#fca5a5'],
                 ['Čaká na materiál', stats.waiting, '/zakazky', '#fdba74'],
                 ['Revízie do 30 dní', stats.revisionsDue, '/revizie', '#fcd34d'],
+                ['Aktívne zákazky', stats.active, '/zakazky', '#93c5fd'],
+                ['Rozpracované', stats.inProgress, '/zakazky', '#c4b5fd'],
               ] as const).map(([label, count, href, accent]) => (
                 <li key={label} style={{ '--accent': accent } as CSSProperties}>
                   <Link href={String(href)}><span>{label}</span><strong>{count ?? '—'}</strong></Link>
                 </li>
               ))}
             </ul>
-            <p className={styles.summary}>Aktívne zákazky <strong>{stats.active ?? '—'}</strong><span>Rozpracované <strong>{stats.inProgress ?? '—'}</strong></span></p>
           </aside>
         </div>
       </div>

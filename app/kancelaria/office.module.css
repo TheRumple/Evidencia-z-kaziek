@@ -123,8 +123,6 @@
 }
 
 .taskList strong { color: var(--accent); font-size: 29px; }
-.summary { display: flex; flex-wrap: wrap; gap: 7px 12px; color: #c2cec6; font-size: 14px; margin: 14px 0 0; }
-.summary strong { color: #fff; }
 .screen a:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 @media (min-width: 1500px) {
