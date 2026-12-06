@@ -2,19 +2,30 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
-import type { MaintenanceRevision, Order } from '@/lib/dashboard-types'
+import Link from 'next/link'
+import { ArrowUpRight, BellRing, CalendarDays, CheckCircle2, MessageSquare, TriangleAlert } from 'lucide-react'
+import type { CalendarPlan, Customer, MaintenanceRevision, Order } from '@/lib/dashboard-types'
 import { getSessionWithTimeout } from '@/lib/auth-timeout'
+import { formatDate } from '@/lib/dashboard-utils'
 import { supabase } from '@/lib/supabase'
+import styles from './office.module.css'
 
 type WeatherState = {
   temperature: number | null
   code: number | null
 }
+type AlertSummary = { count: number; latest: string | null }
+type OfficePlan = Pick<CalendarPlan, 'id' | 'order_id' | 'customer_id' | 'title' | 'plan_date' | 'start_time' | 'end_time' | 'is_private'>
+type OfficeOrder = Pick<Order, 'id' | 'nazov' | 'customer_id' | 'stav' | 'termin'>
+const timeZone = 'Europe/Bratislava'
+const dayFormatter = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+const planColumns = 'id,order_id,customer_id,title,plan_date,start_time,end_time,is_private'
 
 function formatClock(date: Date) {
   return new Intl.DateTimeFormat('sk-SK', {
     hour: '2-digit',
     minute: '2-digit',
+    timeZone,
   }).format(date)
 }
 
@@ -24,7 +35,13 @@ function formatLongDate(date: Date) {
     day: '2-digit',
     month: 'long',
     year: 'numeric',
+    timeZone,
   }).format(date)
+}
+
+function formatAlertDate(value: string, today: string) {
+  const date = new Date(value)
+  return dayFormatter.format(date) === today ? formatClock(date) : `${formatDate(dayFormatter.format(date))} · ${formatClock(date)}`
 }
 
 function getWeatherLabel(code: number | null) {
@@ -43,11 +60,16 @@ export default function OfficeDashboardPage() {
   const [checkingAuth, setCheckingAuth] = useState(true)
   const [userId, setUserId] = useState<string | null>(null)
   const [now, setNow] = useState(new Date())
-  const [orders, setOrders] = useState<Order[]>([])
-  const [revisions, setRevisions] = useState<MaintenanceRevision[]>([])
-  const [pendingRequestsCount, setPendingRequestsCount] = useState(0)
-  const [customerUpdatesCount, setCustomerUpdatesCount] = useState(0)
+  const [orders, setOrders] = useState<OfficeOrder[] | null>(null)
+  const [customers, setCustomers] = useState<Pick<Customer, 'id' | 'nazov'>[]>([])
+  const [revisions, setRevisions] = useState<Pick<MaintenanceRevision, 'next_due_date'>[] | null>(null)
+  const [pendingRequests, setPendingRequests] = useState<AlertSummary | null>(null)
+  const [customerUpdates, setCustomerUpdates] = useState<AlertSummary | null>(null)
+  const [alertsUnavailable, setAlertsUnavailable] = useState(false)
+  const [calendarUnavailable, setCalendarUnavailable] = useState(false)
+  const [calendar, setCalendar] = useState<{ date: string; plans: OfficePlan[]; next: OfficePlan | null } | null>(null)
   const [weather, setWeather] = useState<WeatherState>({ temperature: null, code: null })
+  const today = dayFormatter.format(now)
 
   useEffect(() => {
     let mounted = true
@@ -74,20 +96,31 @@ export default function OfficeDashboardPage() {
   }, [])
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 1000)
+    const timer = window.setInterval(() => setNow(new Date()), 10000)
     return () => window.clearInterval(timer)
   }, [])
 
   useEffect(() => {
     if (!userId) return
 
-    void loadData(userId)
+    let active = true
+    let running = false
+    async function refresh() {
+      if (!userId || running) return
+      running = true
+      try {
+        await loadData(userId, today, () => active)
+      } finally {
+        running = false
+      }
+    }
+    void refresh()
     const timer = window.setInterval(() => {
-      void loadData(userId)
+      void refresh()
     }, 30000)
 
-    return () => window.clearInterval(timer)
-  }, [userId])
+    return () => { active = false; window.clearInterval(timer) }
+  }, [userId, today])
 
   useEffect(() => {
     void loadWeather()
@@ -98,22 +131,30 @@ export default function OfficeDashboardPage() {
     return () => window.clearInterval(timer)
   }, [])
 
-  async function loadData(currentUserId: string) {
-    const [ordersResult, pendingResult, revisionsResult, updatesResult] = await Promise.all([
-      supabase.from('orders').select('*').eq('user_id', currentUserId),
-      supabase.from('customer_requests').select('*', { count: 'exact', head: true }).eq('stav', 'na_schvalenie'),
-      supabase.from('maintenance_revisions').select('*').eq('user_id', currentUserId).eq('active', true),
+  async function loadData(currentUserId: string, date: string, isActive: () => boolean) {
+    const [ordersResult, pendingResult, revisionsResult, updatesResult, plansResult, nextResult, customersResult] = await Promise.all([
+      supabase.from('orders').select('id,nazov,customer_id,stav,termin').eq('user_id', currentUserId),
+      supabase.from('customer_requests').select('created_at', { count: 'exact' }).eq('stav', 'na_schvalenie').order('created_at', { ascending: false }).limit(1),
+      supabase.from('maintenance_revisions').select('next_due_date').eq('user_id', currentUserId).eq('active', true),
       supabase
         .from('customer_order_updates')
-        .select('*', { count: 'exact', head: true })
+        .select('created_at', { count: 'exact' })
         .eq('user_id', currentUserId)
-        .is('seen_at', null),
+        .is('seen_at', null).order('created_at', { ascending: false }).limit(1),
+      supabase.from('calendar_plans').select(planColumns).eq('user_id', currentUserId).eq('plan_date', date).order('start_time').order('id'),
+      supabase.from('calendar_plans').select(planColumns).eq('user_id', currentUserId).gt('plan_date', date).order('plan_date').order('start_time').order('id').limit(1),
+      supabase.from('customers').select('id,nazov').eq('user_id', currentUserId),
     ])
 
-    if (!ordersResult.error) setOrders((ordersResult.data || []) as Order[])
-    if (!pendingResult.error && pendingResult.count !== null) setPendingRequestsCount(pendingResult.count)
-    if (!revisionsResult.error) setRevisions((revisionsResult.data || []) as MaintenanceRevision[])
-    if (!updatesResult.error && updatesResult.count !== null) setCustomerUpdatesCount(updatesResult.count)
+    if (!isActive()) return
+    if (!ordersResult.error) setOrders(ordersResult.data || [])
+    if (!customersResult.error) setCustomers(customersResult.data || [])
+    if (!pendingResult.error && pendingResult.count !== null) setPendingRequests({ count: pendingResult.count, latest: pendingResult.data?.[0]?.created_at ?? null })
+    if (!revisionsResult.error) setRevisions(revisionsResult.data || [])
+    if (!updatesResult.error && updatesResult.count !== null) setCustomerUpdates({ count: updatesResult.count, latest: updatesResult.data?.[0]?.created_at ?? null })
+    setAlertsUnavailable(Boolean(pendingResult.error || updatesResult.error || pendingResult.count === null || updatesResult.count === null))
+    setCalendarUnavailable(Boolean(plansResult.error || (!plansResult.data?.length && nextResult.error)))
+    if (!plansResult.error) setCalendar({ date, plans: plansResult.data || [], next: nextResult.data?.[0] ?? null })
   }
 
   async function loadWeather() {
@@ -133,429 +174,116 @@ export default function OfficeDashboardPage() {
 
   const stats = useMemo(() => {
     const activeStatuses = ['nova', 'rozpracovana', 'cenova_ponuka', 'obhliadka', 'caka']
+    const dueLimit = new Date(`${today}T00:00:00Z`)
+    dueLimit.setUTCDate(dueLimit.getUTCDate() + 30)
+    const lastDueDate = dueLimit.toISOString().slice(0, 10)
 
     return {
-      active: orders.filter((order) => activeStatuses.includes(order.stav)).length,
-      inProgress: orders.filter((order) => order.stav === 'rozpracovana').length,
-      quotes: orders.filter((order) => order.stav === 'cenova_ponuka').length,
-      inspections: orders.filter((order) => order.stav === 'obhliadka').length,
-      waiting: orders.filter((order) => order.stav === 'caka').length,
-      revisionsDue: revisions.filter((revision) => {
-        if (!revision.next_due_date) return false
-        const today = new Date(new Date().toISOString().slice(0, 10)).getTime()
-        const due = new Date(revision.next_due_date).getTime()
-        const days = Math.ceil((due - today) / 86400000)
-        return days <= 30
-      }).length,
+      active: orders?.filter((order) => activeStatuses.includes(order.stav)).length,
+      inProgress: orders?.filter((order) => order.stav === 'rozpracovana').length,
+      ready: orders?.filter((order) => order.stav === 'hotova').length,
+      overdue: orders?.filter((order) => activeStatuses.includes(order.stav) && order.termin && order.termin < today).length,
+      waiting: orders?.filter((order) => order.stav === 'caka').length,
+      revisionsDue: revisions?.filter((revision) => revision.next_due_date && revision.next_due_date <= lastDueDate).length,
     }
-  }, [orders, revisions])
+  }, [orders, revisions, today])
 
-  if (checkingAuth) {
-    return <div style={{ padding: 24, fontFamily: 'Arial, Helvetica, sans-serif' }}>Načítavam...</div>
+  const orderMap = useMemo(() => new Map(orders?.map((order) => [order.id, order])), [orders])
+  const customerMap = useMemo(() => new Map(customers.map((customer) => [customer.id, customer.nazov])), [customers])
+  const calendarDate = calendar?.date
+  const dayPlans = calendarDate === today ? calendar?.plans ?? [] : []
+  const nextPlan = calendarDate === today ? calendar?.next : null
+  const clock = formatClock(now)
+  const nextToday = dayPlans.find((plan) => plan.start_time && plan.start_time.slice(0, 5) > clock)
+
+  function renderPlan(plan: OfficePlan, upcoming: boolean) {
+    const start = plan.start_time?.slice(0, 5)
+    const end = plan.end_time?.slice(0, 5)
+    const current = plan.plan_date === today && start && end && clock >= start && clock < end
+    const order = !plan.is_private && plan.order_id ? orderMap.get(plan.order_id) : undefined
+    const customer = !plan.is_private && customerMap.get(order?.customer_id || plan.customer_id || '')
+    return <li key={plan.id} className={`${styles.event} ${current ? styles.current : ''}`}>
+      <span className={styles.eventTime}>{start ? (end ? `${start} – ${end}` : start) : 'Bez času'}</span>
+      <div className={styles.eventName}>
+        <strong>{plan.is_private ? 'Obsadené' : order?.nazov || plan.title || 'Pracovná úloha'}</strong>
+        {customer && <small>{customer}</small>}
+      </div>
+      {(current || upcoming) && <span className={styles.eventStatus}>{current ? 'Teraz' : 'Nasleduje'}</span>}
+    </li>
   }
 
+  if (checkingAuth) return <main className={styles.screen}>Načítavam…</main>
+
   return (
-    <main className="officeScreen">
-      <style jsx global>{`
-        html,
-        body {
-          background: #060a12;
-        }
-
-        .officeScreen {
-          min-height: 100vh;
-          height: 100vh;
-          padding: 14px;
-          color: #fff;
-          font-family: Arial, Helvetica, sans-serif;
-          position: relative;
-          overflow: hidden;
-          background:
-            radial-gradient(circle at 82% 8%, rgba(132, 204, 22, 0.28), transparent 28%),
-            radial-gradient(circle at 12% 86%, rgba(59, 130, 246, 0.16), transparent 30%),
-            linear-gradient(135deg, #05070d 0%, #101827 56%, #1f2d17 100%);
-        }
-
-        .officeScreen::before {
-          content: '';
-          position: fixed;
-          inset: 0;
-          pointer-events: none;
-          background:
-            linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-          background-size: 46px 46px;
-          mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.55), transparent 78%);
-        }
-
-        .officeShell {
-          position: relative;
-          z-index: 1;
-          max-width: 1920px;
-          min-height: calc(100vh - 28px);
-          height: calc(100vh - 28px);
-          margin: 0 auto;
-          display: grid;
-          grid-template-rows: 72px minmax(0, 1fr);
-          gap: 10px;
-        }
-
-        .officeHeader {
-          display: flex;
-          align-items: center;
-          justify-content: flex-start;
-        }
-
-        .officeLogo {
-          width: 180px;
-          aspect-ratio: 2465 / 537;
-          display: inline-flex;
-          align-items: center;
-          justify-content: flex-start;
-          filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.34));
-        }
-
-        .officeLogo img {
-          width: 100%;
-          height: 100%;
-          object-fit: contain;
-          object-position: left center;
-          display: block;
-        }
-
-        .glassPanel {
-          border: 1px solid rgba(148, 163, 184, 0.24);
-          background:
-            linear-gradient(135deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025)),
-            rgba(15, 23, 42, 0.62);
-          box-shadow: 0 26px 60px rgba(0, 0, 0, 0.34);
-          border-radius: 12px;
-          backdrop-filter: blur(18px);
-        }
-
-        .clockPanel {
-          padding: 22px 30px;
-          display: grid;
-          align-content: center;
-          min-height: 0;
-          overflow: hidden;
-          position: relative;
-        }
-
-        .clockValue {
-          font-size: 108px;
-          line-height: 0.92;
-          font-weight: 900;
-          letter-spacing: 0;
-        }
-
-        .dateValue {
-          margin-top: 10px;
-          color: rgba(226, 232, 240, 0.82);
-          font-size: 31px;
-          font-weight: 900;
-          text-transform: capitalize;
-        }
-
-        .weatherPanel {
-          padding: 18px 22px;
-          display: grid;
-          align-content: center;
-          gap: 10px;
-          border-color: rgba(132, 204, 22, 0.32);
-        }
-
-        .weatherLocation {
-          color: rgba(226, 232, 240, 0.72);
-          font-size: 20px;
-          font-weight: 900;
-        }
-
-        .weatherTemp {
-          font-size: 76px;
-          font-weight: 900;
-          line-height: 1;
-          white-space: nowrap;
-        }
-
-        .weatherLabel {
-          color: #a3e635;
-          font-size: 24px;
-          font-weight: 900;
-          line-height: 1.1;
-        }
-
-        .officeGrid {
-          display: grid;
-          grid-template-columns: minmax(0, 1.18fr) minmax(360px, 0.82fr);
-          grid-template-rows: minmax(0, 1fr) 270px;
-          gap: 10px;
-          min-height: 0;
-        }
-
-        .officeSideStack {
-          display: grid;
-          grid-template-rows: 80px 80px minmax(0, 1fr);
-          gap: 10px;
-          min-height: 0;
-        }
-
-        .requestBadge {
-          min-width: 0;
-          min-height: 0;
-          border-radius: 12px;
-          border: 1px solid rgba(190, 242, 100, 0.35);
-          background:
-            linear-gradient(135deg, rgba(132, 204, 22, 0.22), rgba(255, 255, 255, 0.06)),
-            rgba(15, 23, 42, 0.72);
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) auto;
-          gap: 14px;
-          align-items: center;
-          padding: 12px 20px;
-          box-shadow: 0 16px 40px rgba(0, 0, 0, 0.24);
-        }
-
-        .requestBadge.hasRequests {
-          border-color: rgba(254, 202, 202, 0.9);
-          background:
-            linear-gradient(135deg, rgba(239, 68, 68, 0.96), rgba(153, 27, 27, 0.94)),
-            #ef4444;
-          color: #fff;
-          box-shadow: 0 18px 46px rgba(153, 27, 27, 0.42);
-        }
-
-        .requestBadgeLabel {
-          color: rgba(226, 232, 240, 0.84);
-          font-size: 21px;
-          font-weight: 900;
-          line-height: 1.1;
-        }
-
-        .requestBadge.hasRequests .requestBadgeLabel {
-          color: rgba(255, 255, 255, 0.88);
-        }
-
-        .requestBadgeText {
-          margin-top: 4px;
-          color: #a3e635;
-          font-size: 16px;
-          font-weight: 900;
-        }
-
-        .requestBadge.hasRequests .requestBadgeText {
-          color: #fff;
-        }
-
-        .requestBadgeValue {
-          color: #f8fafc;
-          font-size: 58px;
-          line-height: 0.95;
-          font-weight: 900;
-        }
-
-        .statusGrid {
-          display: grid;
-          grid-column: 1 / -1;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          grid-template-rows: repeat(2, minmax(0, 1fr));
-          gap: 10px;
-          min-height: 0;
-        }
-
-        .statCard {
-          min-height: 0;
-          height: auto;
-          border-radius: 10px;
-          padding: 16px 22px;
-          border: 1px solid rgba(148, 163, 184, 0.24);
-          background:
-            linear-gradient(160deg, rgba(255, 255, 255, 0.105), rgba(255, 255, 255, 0.035)),
-            rgba(255, 255, 255, 0.06);
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) auto;
-          align-items: center;
-          gap: 18px;
-          position: relative;
-          overflow: hidden;
-          box-shadow: 0 22px 48px rgba(0, 0, 0, 0.2);
-        }
-
-        .statCard::before {
-          content: '';
-          position: absolute;
-          inset: 0 auto 0 0;
-          width: 9px;
-          background: var(--accent, #64748b);
-        }
-
-        .statLabel {
-          color: rgba(226, 232, 240, 0.76);
-          font-size: 25px;
-          font-weight: 900;
-          line-height: 1.15;
-          min-width: 0;
-        }
-
-        .statValue {
-          position: relative;
-          z-index: 1;
-          color: var(--accent, #f8fafc);
-          font-size: 76px;
-          line-height: 0.92;
-          font-weight: 900;
-          text-align: right;
-          min-width: 84px;
-        }
-
-        @media (max-width: 1100px) {
-          .officeLogo {
-            width: 140px;
-          }
-
-          .clockValue {
-            font-size: 86px;
-          }
-
-          .dateValue,
-          .weatherLabel {
-            font-size: 22px;
-          }
-
-          .weatherTemp {
-            font-size: 62px;
-          }
-
-          .requestBadgeLabel,
-          .statLabel {
-            font-size: 21px;
-          }
-
-          .requestBadgeValue {
-            font-size: 52px;
-          }
-
-          .statValue {
-            font-size: 68px;
-          }
-        }
-
-        @media (max-width: 760px) {
-          .officeScreen {
-            height: auto;
-            min-height: 100vh;
-            overflow: auto;
-          }
-
-          .officeShell {
-            height: auto;
-            grid-template-rows: auto auto;
-          }
-
-          .officeGrid {
-            grid-template-columns: 1fr;
-            grid-template-rows: auto auto auto;
-          }
-
-          .statusGrid {
-            grid-template-columns: 1fr;
-            grid-template-rows: none;
-          }
-
-          .clockPanel {
-            min-height: 260px;
-          }
-
-          .officeSideStack {
-            grid-template-rows: auto auto 180px;
-          }
-
-          .requestBadge,
-          .statCard {
-            min-height: 150px;
-          }
-        }
-      `}</style>
-
-      <div className="officeShell">
-        <header className="officeHeader">
-          <div className="officeLogo" aria-label="ITspot">
-            <img src="/itspot-white.svg" alt="ITspot" />
+    <main className={styles.screen}>
+      <div className={styles.shell}>
+        <header className={styles.header}>
+          <img className={styles.logo} src="/itspot-white.svg" alt="ITspot" />
+          <div className={styles.clock}>
+            <strong>{clock}</strong>
+            <time dateTime={today}>{formatLongDate(now)}</time>
+          </div>
+          <div className={styles.weather}>
+            <strong>{weather.temperature === null ? '—' : `${Math.round(weather.temperature)} °C`}</strong>
+            <span>Nová Baňa · {getWeatherLabel(weather.code)}</span>
           </div>
         </header>
 
-        <section className="officeGrid">
-          <div className="glassPanel clockPanel">
-            <div className="clockValue">{formatClock(now)}</div>
-            <div className="dateValue">{formatLongDate(now)}</div>
-          </div>
-
-          <section className="officeSideStack">
-            <div className={`requestBadge ${pendingRequestsCount > 0 ? 'hasRequests' : ''}`}>
-              <div>
-                <div className="requestBadgeLabel">Nové žiadosti z portálu</div>
-                <div className="requestBadgeText">
-                  {pendingRequestsCount > 0 ? 'Čaká na spracovanie' : 'Bez novej žiadosti'}
-                </div>
-              </div>
-              <div className="requestBadgeValue">{pendingRequestsCount}</div>
-            </div>
-
-            <div className={`requestBadge ${customerUpdatesCount > 0 ? 'hasRequests' : ''}`}>
-              <div>
-                <div className="requestBadgeLabel">Úpravy od zákazníkov</div>
-                <div className="requestBadgeText">
-                  {customerUpdatesCount > 0 ? 'Čaká na pozretie' : 'Bez novej úpravy'}
-                </div>
-              </div>
-              <div className="requestBadgeValue">{customerUpdatesCount}</div>
-            </div>
-
-            <div className="glassPanel weatherPanel">
-              <div className="weatherLocation">Počasie Nová Baňa</div>
-              <div className="weatherTemp">{weather.temperature === null ? '--' : Math.round(weather.temperature)}°C</div>
-              <div className="weatherLabel">{getWeatherLabel(weather.code)}</div>
-            </div>
-          </section>
-
-          <section className="statusGrid">
-          <div className="statCard" style={{ '--accent': '#60a5fa', '--accentGlow': 'rgba(96, 165, 250, 0.17)' } as CSSProperties}>
-            <div className="statLabel">Aktívne zákazky</div>
-            <div className="statValue">{stats.active}</div>
-          </div>
-          <div className="statCard" style={{ '--accent': '#fbbf24', '--accentGlow': 'rgba(251, 191, 36, 0.17)' } as CSSProperties}>
-            <div className="statLabel">Rozpracované</div>
-            <div className="statValue">{stats.inProgress}</div>
-          </div>
-          <div className="statCard" style={{ '--accent': '#38bdf8', '--accentGlow': 'rgba(56, 189, 248, 0.18)' } as CSSProperties}>
-            <div className="statLabel">Cenové ponuky</div>
-            <div className="statValue">{stats.quotes}</div>
-          </div>
-          <div className="statCard" style={{ '--accent': '#8b5cf6', '--accentGlow': 'rgba(139, 92, 246, 0.18)' } as CSSProperties}>
-            <div className="statLabel">Obhliadky</div>
-            <div className="statValue">{stats.inspections}</div>
-          </div>
-          <div className="statCard" style={{ '--accent': '#fb923c', '--accentGlow': 'rgba(251, 146, 60, 0.17)' } as CSSProperties}>
-            <div className="statLabel">Čaká na materiál</div>
-            <div className="statValue">{stats.waiting}</div>
-          </div>
-          <div
-            className="statCard"
-            style={{
-              '--accent': stats.revisionsDue > 0 ? '#ef4444' : '#84cc16',
-              '--accentGlow': stats.revisionsDue > 0 ? 'rgba(239, 68, 68, 0.24)' : 'rgba(132, 204, 22, 0.16)',
-              background:
-                stats.revisionsDue > 0
-                  ? 'linear-gradient(135deg, rgba(239, 68, 68, 0.95), rgba(153, 27, 27, 0.84))'
-                  : undefined,
-              color: stats.revisionsDue > 0 ? '#fff' : undefined,
-            } as CSSProperties}
-          >
-            <div className="statLabel">Revízie do 30 dní</div>
-            <div className="statValue">{stats.revisionsDue}</div>
-          </div>
-          </section>
+        <section className={styles.alerts} aria-label="Upozornenia" aria-live="polite">
+          {(pendingRequests?.count || 0) > 0 && (
+            <Link href="/admin/requests" className={`${styles.alert} ${styles.requests}`}>
+              <BellRing aria-hidden="true" size={24}/>
+              <div><strong>Nové žiadosti z portálu</strong>{pendingRequests?.latest && <small>Najnovšia: {formatAlertDate(pendingRequests.latest, today)}</small>}</div>
+              <b>{pendingRequests?.count}</b>
+            </Link>
+          )}
+          {(customerUpdates?.count || 0) > 0 && (
+            <Link href="/zakazky" className={`${styles.alert} ${styles.updates}`}>
+              <MessageSquare aria-hidden="true" size={24}/>
+              <div><strong>Neprečítané úpravy od zákazníkov</strong>{customerUpdates?.latest && <small>Najnovšia: {formatAlertDate(customerUpdates.latest, today)}</small>}</div>
+              <b>{customerUpdates?.count}</b>
+            </Link>
+          )}
+          {alertsUnavailable && <div className={`${styles.quiet} ${styles.warning}`}><TriangleAlert size={19}/> Upozornenia sa nepodarilo obnoviť</div>}
+          {!alertsUnavailable && pendingRequests?.count === 0 && customerUpdates?.count === 0 && <div className={styles.quiet}><CheckCircle2 size={19}/> Bez nových upozornení</div>}
+          {!alertsUnavailable && (!pendingRequests || !customerUpdates) && <div className={styles.quiet}>Načítavam upozornenia…</div>}
         </section>
+
+        <div className={styles.content}>
+          <section className={styles.program} aria-labelledby="office-program">
+            <div className={styles.sectionHeading}><h1 id="office-program"><CalendarDays size={26}/> Dnešný program</h1><Link href="/kalendar">Kalendár <ArrowUpRight size={17}/></Link></div>
+            {calendarUnavailable && <p className={styles.warning}>Kalendár sa nepodarilo obnoviť.</p>}
+            {dayPlans.length > 0 ? (
+              <ol className={styles.schedule}>
+                {dayPlans.map((plan) => renderPlan(plan, plan === nextToday))}
+              </ol>
+            ) : calendarDate !== today ? (
+              !calendarUnavailable && <p className={styles.empty}>Načítavam program…</p>
+            ) : (
+              <>
+                <p className={styles.empty}>Dnes bez naplánovaných termínov.</p>
+                {nextPlan && <><h2 className={styles.nextHeading}>Najbližší termín · {formatDate(nextPlan.plan_date)}</h2><ol className={styles.schedule}>{renderPlan(nextPlan, true)}</ol></>}
+              </>
+            )}
+          </section>
+
+          <aside className={styles.tasks} aria-labelledby="office-tasks">
+            <div className={styles.sectionHeading}><h2 id="office-tasks">Na vybavenie</h2></div>
+            <ul className={styles.taskList}>
+              {([
+                ['Dokončené na fakturáciu', stats.ready, '/zakazky', '#86efac'],
+                ['Zákazky po termíne', stats.overdue, '/zakazky', '#fca5a5'],
+                ['Čaká na materiál', stats.waiting, '/zakazky', '#fdba74'],
+                ['Revízie do 30 dní', stats.revisionsDue, '/revizie', '#fcd34d'],
+              ] as const).map(([label, count, href, accent]) => (
+                <li key={label} style={{ '--accent': accent } as CSSProperties}>
+                  <Link href={String(href)}><span>{label}</span><strong>{count ?? '—'}</strong></Link>
+                </li>
+              ))}
+            </ul>
+            <p className={styles.summary}>Aktívne zákazky <strong>{stats.active ?? '—'}</strong><span>Rozpracované <strong>{stats.inProgress ?? '—'}</strong></span></p>
+          </aside>
+        </div>
       </div>
     </main>
   )
