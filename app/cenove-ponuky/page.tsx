@@ -61,6 +61,10 @@ const INSTALLATION_TERMS_NOTE = 'Ceny sú uvedené bez nepredvídaného materiá
 type QuoteKind = 'sale' | 'installation'
 type TotalHighlight = NonNullable<Quote['total_highlight']>
 
+function getDeliveryProtocolHref(quoteId: string) {
+  return `/odovzdavacie-protokoly?fromQuote=${encodeURIComponent(quoteId)}`
+}
+
 function normalizeTotalHighlight(value: unknown): TotalHighlight {
   return value === 'gross' ? 'gross' : 'net'
 }
@@ -2322,6 +2326,7 @@ export default function QuotesPage() {
               <button type="button" style={primaryButtonStyle} onClick={saveQuote} disabled={saving}>{saving ? 'Ukladám...' : 'Uložiť ponuku'}</button>
               <button type="button" style={buttonStyle} onClick={() => showQuote()}>Ukáž ponuku</button>
               <button type="button" style={buttonStyle} onClick={() => sendQuoteEmail()}>Odoslať mailom</button>
+              {editingId && <Link href={getDeliveryProtocolHref(editingId)} style={buttonStyle}>Odovzdávací protokol</Link>}
               {editingId && (
                 <button
                   type="button"
@@ -2424,6 +2429,7 @@ export default function QuotesPage() {
                       <button type="button" style={buttonStyle} onClick={() => duplicateQuote(quote)}>Duplikovať</button>
                       <button type="button" style={buttonStyle} onClick={() => showQuote(quote)}>Ukáž ponuku</button>
                       <button type="button" style={buttonStyle} onClick={() => sendQuoteEmail(quote)}>Email</button>
+                      <Link href={getDeliveryProtocolHref(quote.id)} style={buttonStyle}>Odovzdávací protokol</Link>
                       <button type="button" style={{ ...buttonStyle, borderColor: '#fbbf24', background: '#fef3c7', color: '#92400e' }} onClick={() => openMaterialImport(quote)} disabled={saving}>Nákup</button>
                       <button type="button" style={{ ...buttonStyle, borderColor: '#86efac', background: '#dcfce7', color: '#166534' }} onClick={() => void createOrderFromQuote(quote)} disabled={saving}>Zákazka</button>
                       <button type="button" style={{ ...buttonStyle, color: '#b91c1c', borderColor: '#fecaca' }} onClick={() => void deleteQuote(quote)}><Trash2 size={14}/></button>
@@ -2454,6 +2460,7 @@ export default function QuotesPage() {
                     <button type="button" style={buttonStyle} onClick={() => duplicateQuote(quote)}>Kópia</button>
                     <button type="button" style={buttonStyle} onClick={() => showQuote(quote)}>Ukáž ponuku</button>
                     <button type="button" style={buttonStyle} onClick={() => sendQuoteEmail(quote)}>Email</button>
+                    <Link href={getDeliveryProtocolHref(quote.id)} style={buttonStyle}>Odovzdávací protokol</Link>
                     <button type="button" style={{ ...buttonStyle, borderColor: '#fbbf24', background: '#fef3c7', color: '#92400e' }} onClick={() => openMaterialImport(quote)} disabled={saving}>Nákup</button>
                     <button
                       type="button"

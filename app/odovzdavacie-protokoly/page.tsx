@@ -81,6 +81,21 @@ function createDeliveryProtocolItems(count = 1) {
   return Array.from({ length: count }, () => createDeliveryProtocolItem())
 }
 
+function getProtocolItemsFromQuote(items: unknown): DeliveryProtocolItem[] {
+  if (!Array.isArray(items)) return []
+
+  return items.flatMap((item) => {
+    if (!item || typeof item.name !== 'string' || !item.name.trim()) return []
+    const quantity = String(item.quantity ?? '').trim() || '1'
+    const unit = typeof item.unit === 'string' ? item.unit.trim() : ''
+    return [{
+      ...createDeliveryProtocolItem(),
+      name: item.name.trim(),
+      quantity: unit && unit.toLowerCase() !== 'ks' ? `${quantity} ${unit}` : quantity,
+    }]
+  })
+}
+
 function normalizeDeliveryProtocolItems(items: unknown): DeliveryProtocolItem[] {
   const sourceItems = Array.isArray(items)
     ? items
@@ -270,7 +285,8 @@ export default function DeliveryProtocolsPage() {
     deliveredBy, receivedBy, tested, briefed, receivedSignature, items,
   }), [briefed, customerId, customerName, customerOrderNumber, deliveredBy, items, protocolDate, protocolId, protocolNumber, receivedBy, receivedSignature, tested])
 
-  const { clearDraft: clearProtocolDraft, lastSavedAt: protocolDraftSavedAt } = useFormDraft(
+  const hasProtocolDraft = Boolean(customerName.trim() || customerOrderNumber.trim() || receivedBy.trim() || items.some((item) => item.name.trim() || item.serialNumber.trim() || item.note.trim()))
+  const { clearDraft: clearProtocolDraft, lastSavedAt: protocolDraftSavedAt, draftReady } = useFormDraft(
     userId ? `delivery-protocol-form:${userId}` : null,
     protocolDraft,
     (draft) => {
@@ -290,7 +306,7 @@ export default function DeliveryProtocolsPage() {
       setActiveView('form')
       setNotice({ type: 'success', text: 'Obnovil sa rozpracovaný koncept odovzdávacieho protokolu.' })
     },
-    activeView === 'form' && Boolean(customerName.trim() || customerOrderNumber.trim() || receivedBy.trim() || items.some((item) => item.name.trim() || item.serialNumber.trim() || item.note.trim())),
+    activeView === 'form' && hasProtocolDraft,
   )
 
   const inputStyle: CSSProperties = {
@@ -367,6 +383,59 @@ export default function DeliveryProtocolsPage() {
     if (!userId) return
     void loadData(userId)
   }, [userId])
+
+  useEffect(() => {
+    if (!userId || !draftReady) return
+    const url = new URL(window.location.href)
+    const quoteId = url.searchParams.get('fromQuote')
+    if (!quoteId) return
+    let active = true
+
+    function finish() {
+      url.searchParams.delete('fromQuote')
+      window.history.replaceState(null, '', url)
+    }
+
+    async function importQuote() {
+      const { data: quote, error } = await supabase.from('quotes')
+        .select('quote_number,customer_id,customer_name,contact_name,items')
+        .eq('id', quoteId)
+        .eq('user_id', userId)
+        .is('deleted_at', null)
+        .maybeSingle()
+      if (!active) return
+      finish()
+      if (error || !quote) {
+        setNotice({ type: 'error', text: 'Ponuku pre odovzdávací protokol sa nepodarilo načítať.' })
+        return
+      }
+
+      const importedItems = getProtocolItemsFromQuote(quote.items)
+      if (!importedItems.length) {
+        setNotice({ type: 'error', text: 'Ponuka nemá pomenované položky na odovzdanie.' })
+        return
+      }
+      if (hasProtocolDraft && !window.confirm('Máš otvorený odovzdávací protokol. Nahradiť obsah formulára novým protokolom z ponuky?')) return
+
+      setProtocolId('')
+      setProtocolNumber('')
+      setCustomerId(quote.customer_id || '')
+      setCustomerName(quote.customer_name || '')
+      setReceivedBy(quote.contact_name || '')
+      setCustomerOrderNumber('')
+      setProtocolDate(getTodayDate())
+      setDeliveredBy(DEFAULT_TECHNICIAN)
+      setTested(false)
+      setBriefed(false)
+      setReceivedSignature('')
+      setItems(importedItems)
+      setActiveView('form')
+      setNotice({ type: 'success', text: `Položky z ponuky ${quote.quote_number} sú pripravené. Doplň sériové čísla a ulož protokol.` })
+    }
+
+    void importQuote()
+    return () => { active = false }
+  }, [draftReady, hasProtocolDraft, userId])
 
   useEffect(() => {
     if (protocolId) return
@@ -675,7 +744,7 @@ export default function DeliveryProtocolsPage() {
       autoTable(doc, {
         startY: tableStartY,
         margin: { left: margin, right: margin, bottom: 54 },
-        head: [['P. č.', 'Zariadenie / položka', 'Sériové číslo (S/N)', 'Ks', 'Poznámka']],
+        head: [['P. č.', 'Zariadenie / položka', 'Sériové číslo (S/N)', 'Mn.', 'Poznámka']],
         body: filledItems.map((item, index) => [
           String(index + 1),
           pdfSafeText(item.name || '-'),
@@ -925,15 +994,15 @@ export default function DeliveryProtocolsPage() {
                 <div className="itemsHead">
                   <div>Zariadenie / položka</div>
                   <div>Sériové číslo</div>
-                  <div>Ks</div>
+                  <div>Množstvo</div>
                   <div>Poznámka</div>
                   <div></div>
                 </div>
                 {items.map((item, index) => (
                   <div className="itemRow" key={item.id}>
                     <input style={inputStyle} placeholder="Napr. kamera, NVR, klávesnica" value={item.name} onChange={(event) => updateItem(index, 'name', event.target.value)} />
-                    <input style={inputStyle} placeholder="S/N" value={item.serialNumber} onChange={(event) => updateItem(index, 'serialNumber', event.target.value)} />
-                    <input style={inputStyle} inputMode="numeric" value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} />
+                    <input style={inputStyle} placeholder="S/N" title="Viac sériových čísel oddeľ čiarkou" value={item.serialNumber} onChange={(event) => updateItem(index, 'serialNumber', event.target.value)} />
+                    <input style={inputStyle} aria-label={`Množstvo položky ${index + 1}`} value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} />
                     <input style={inputStyle} placeholder="Voliteľné" value={item.note} onChange={(event) => updateItem(index, 'note', event.target.value)} />
                     <button type="button" style={buttonStyle} disabled={items.length <= 1} onClick={() => setItems((current) => (current.length <= 1 ? current : current.filter((_, itemIndex) => itemIndex !== index)))}>
                       ×

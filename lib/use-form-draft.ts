@@ -58,6 +58,7 @@ export function useFormDraft<T>(key: string | null, value: T, onRestore: (value:
   const pauseUntilRef = useRef(0)
   const timerRef = useRef<number | null>(null)
   const [lastSavedAt, setLastSavedAt] = useState('')
+  const [restoredKey, setRestoredKey] = useState<string | null>(null)
 
   useEffect(() => { restoreRef.current = onRestore }, [onRestore])
 
@@ -72,7 +73,12 @@ export function useFormDraft<T>(key: string | null, value: T, onRestore: (value:
         setLastSavedAt(draft.savedAt)
       })
       .catch(() => undefined)
-      .finally(() => { if (!cancelled) readyRef.current = true })
+      .finally(() => {
+        if (!cancelled) {
+          readyRef.current = true
+          setRestoredKey(key)
+        }
+      })
     return () => { cancelled = true }
   }, [key])
 
@@ -98,5 +104,5 @@ export function useFormDraft<T>(key: string | null, value: T, onRestore: (value:
     void removeDraft(key).catch(() => undefined)
   }, [key])
 
-  return { clearDraft, lastSavedAt }
+  return { clearDraft, lastSavedAt, draftReady: key !== null && restoredKey === key }
 }
