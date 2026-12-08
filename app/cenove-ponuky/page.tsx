@@ -1345,7 +1345,7 @@ export default function QuotesPage() {
   .num { text-align:right; white-space:nowrap; }
   .strong { font-weight:950; color:var(--ink); }
   .item-layout { display:flex; align-items:flex-start; gap:6px; }
-  .item-copy { min-width:0; flex:1; }
+  .item-copy { min-width:0; flex:1; overflow-wrap:anywhere; }
   .item-name { font-weight:850; }
   .item-note { margin-top:2px; color:var(--muted); font-size:9px; line-height:1.25; }
   .item-image { display:block; flex:0 0 auto; width:14mm; height:14mm; object-fit:contain; border:1px solid #e8edf3; border-radius:3px; padding:1px; background:white; }
@@ -1408,7 +1408,7 @@ export default function QuotesPage() {
   </section>
   <section class="offer-title"><span>Návrh riešenia</span><h1>${escapeHtml(source.title || 'Cenová ponuka')}</h1></section>
   <table>
-    <thead><tr><th style="width:7%">Č.</th><th>Položka</th><th style="width:10%" class="num">Množstvo</th><th style="width:8%">MJ</th><th style="width:15%" class="num">Cena/MJ bez DPH</th><th style="width:10%" class="num">DPH</th><th style="width:16%" class="num">Spolu bez DPH</th></tr></thead>
+    <thead><tr><th style="width:4%">Č.</th><th>Položka</th><th style="width:8%" class="num">Množstvo</th><th style="width:5%">MJ</th><th style="width:13%" class="num">Cena/MJ bez DPH</th><th style="width:6%" class="num">DPH</th><th style="width:13%" class="num">Spolu bez DPH</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
   <section class="closing">
@@ -1416,9 +1416,9 @@ export default function QuotesPage() {
       <div class="terms"><strong>Poznámka a podmienky</strong>${escapeHtml(termsText)}</div>
       <div class="totals">
         ${quoteTotals.discount > 0 ? `<div class="total-row muted"><span>Pôvodná cena bez DPH</span><strong>${formatMoney(quoteTotals.originalNet)}</strong></div><div class="total-row"><span>${discountLabel}</span><strong>- ${formatMoney(quoteTotals.discount)}</strong></div>` : ''}
-        <div class="total-row final"><span>Celkom bez DPH</span><strong>${formatMoney(quoteTotals.net)}</strong></div>
+        <div class="total-row"><span>Celkom bez DPH</span><strong>${formatMoney(quoteTotals.net)}</strong></div>
         <div class="total-row"><span>${quoteTotals.vatLabel}</span><strong>${formatMoney(quoteTotals.vat)}</strong></div>
-        <div class="total-row muted"><span>Celkom s DPH</span><strong>${formatMoney(quoteTotals.gross)}</strong></div>
+        <div class="total-row final"><span>Celkom s DPH</span><strong>${formatMoney(quoteTotals.gross)}</strong></div>
       </div>
     </section>
     <footer class="footer"><span>www.itspot.sk</span><span>info@itspot.sk</span><span>Cenová ponuka ${escapeHtml(source.number)}</span></footer>
@@ -1578,15 +1578,16 @@ export default function QuotesPage() {
         textColor: [52, 64, 84],
         fontStyle: 'bold',
         fontSize: 6.8,
+        cellPadding: 1.5,
       },
       columnStyles: {
-        0: { cellWidth: 9 },
-        1: { cellWidth: 72 },
-        2: { cellWidth: 18, halign: 'right' },
-        3: { cellWidth: 12 },
-        4: { cellWidth: 27, halign: 'right' },
-        5: { cellWidth: 17, halign: 'right' },
-        6: { cellWidth: 27, halign: 'right', fontStyle: 'bold' },
+        0: { cellWidth: 7 },
+        1: { cellWidth: 94 },
+        2: { cellWidth: 16, halign: 'right' },
+        3: { cellWidth: 10 },
+        4: { cellWidth: 24, halign: 'right' },
+        5: { cellWidth: 11, halign: 'right' },
+        6: { cellWidth: 24, halign: 'right', fontStyle: 'bold' },
       },
       didDrawCell: (data) => {
         if (data.section !== 'body' || data.column.index !== 1) return
@@ -1627,18 +1628,15 @@ export default function QuotesPage() {
     doc.text(pdfSafeText(termsText), margin + 4, y + 13, { maxWidth: 81 })
 
     const totalsX = 109
-    doc.setDrawColor(119, 210, 11)
-    doc.setLineWidth(0.7)
-    doc.rect(totalsX, y, 89, 15)
+    doc.setDrawColor(215, 221, 231)
+    doc.setLineWidth(0.25)
+    doc.rect(totalsX, y, 89, 8)
     doc.setFont(PDF_FONT_NAME, 'bold')
     doc.setFontSize(8)
     doc.setTextColor(17, 24, 39)
-    doc.text('CELKOM BEZ DPH', totalsX + 4, y + 9)
-    doc.setFontSize(16)
-    doc.text(formatMoney(quoteTotals.net), totalsX + 85, y + 10, { align: 'right' })
-    doc.setDrawColor(215, 221, 231)
-    doc.setLineWidth(0.25)
-    let totalsY = y + 15
+    doc.text('Celkom bez DPH', totalsX + 4, y + 5.5)
+    doc.text(formatMoney(quoteTotals.net), totalsX + 85, y + 5.5, { align: 'right' })
+    let totalsY = y + 8
     if (quoteTotals.discount > 0) {
       doc.rect(totalsX, totalsY, 89, 8)
       doc.setFontSize(8)
@@ -1650,11 +1648,16 @@ export default function QuotesPage() {
     doc.setFontSize(8)
     doc.text(pdfSafeText(quoteTotals.vatLabel), totalsX + 4, totalsY + 5.5)
     doc.text(formatMoney(quoteTotals.vat), totalsX + 85, totalsY + 5.5, { align: 'right' })
-    doc.rect(totalsX, totalsY + 8, 89, 8)
-    doc.text('Celkom s DPH', totalsX + 4, totalsY + 13.5)
-    doc.text(formatMoney(quoteTotals.gross), totalsX + 85, totalsY + 13.5, { align: 'right' })
+    doc.setDrawColor(119, 210, 11)
+    doc.setFillColor(238, 251, 220)
+    doc.setLineWidth(0.7)
+    doc.rect(totalsX, totalsY + 8, 89, 15, 'FD')
+    doc.text('CELKOM S DPH', totalsX + 4, totalsY + 17)
+    doc.setFontSize(16)
+    doc.text(formatMoney(quoteTotals.gross), totalsX + 85, totalsY + 18, { align: 'right' })
 
     const signY = Math.max(y + 46, pageHeight - 36)
+    doc.setLineWidth(0.25)
     doc.setDrawColor(152, 162, 179)
     doc.line(margin, signY, 92, signY)
     doc.setFontSize(8)
