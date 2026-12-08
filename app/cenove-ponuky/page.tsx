@@ -1318,7 +1318,7 @@ export default function QuotesPage() {
   .page { width:210mm; min-height:297mm; margin:0 auto; background:white; box-shadow:0 24px 70px rgba(15,23,42,.16); padding:10mm 14mm 9mm; position:relative; }
   .topline { height:3px; background:linear-gradient(90deg,var(--deep),var(--deep) 78%,var(--lime)); margin:-10mm -14mm 6mm; }
   .header { display:grid; grid-template-columns:1.28fr .72fr; gap:10mm; align-items:start; padding-bottom:5mm; border-bottom:1px solid var(--line); }
-  .brand-block { display:flex; align-items:flex-start; gap:5mm; }
+  .brand-block { display:flex; align-items:center; gap:5mm; }
   .brand-logo { display:block; flex:0 0 auto; width:34mm; aspect-ratio:2465 / 537; object-fit:contain; }
   .company { margin:0; font-size:9.5px; line-height:1.43; color:#344054; }
   .quote-box { border:1px solid var(--deep); padding:9px 11px; background:#fff; }
@@ -1477,13 +1477,16 @@ export default function QuotesPage() {
     const pageHeight = doc.internal.pageSize.getHeight()
     const margin = 12
 
+    const companyCenterY = 19
     if (logoDataUrl) {
       const logo = doc.getImageProperties(logoDataUrl)
-      doc.addImage(logoDataUrl, 'PNG', margin, 10, 34, 34 * logo.height / logo.width)
+      const logoWidth = 34
+      const logoHeight = logoWidth * logo.height / logo.width
+      doc.addImage(logoDataUrl, 'PNG', margin, companyCenterY - logoHeight / 2, logoWidth, logoHeight)
     } else {
       doc.setFont(PDF_FONT_NAME, 'bold')
       doc.setFontSize(22)
-      doc.text('ITspot', margin, 17)
+      doc.text('ITspot', margin, companyCenterY, { baseline: 'middle' })
     }
 
     doc.setFont(PDF_FONT_NAME, 'normal')
