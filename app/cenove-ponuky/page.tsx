@@ -42,6 +42,7 @@ type QuoteFormDraft = {
   note: string
   discountType: 'none' | 'percent' | 'amount'
   discountValue: string
+  totalHighlight: TotalHighlight
   items: QuoteItem[]
 }
 
@@ -58,6 +59,11 @@ const MATERIAL_TERMS_NOTE = 'Ponuka je nezáväzná do jej odsúhlasenia zákazn
 const INSTALLATION_TERMS_NOTE = 'Ceny sú uvedené bez nepredvídaného materiálu. Presný termín realizácie bude dohodnutý po schválení ponuky.'
 
 type QuoteKind = 'sale' | 'installation'
+type TotalHighlight = NonNullable<Quote['total_highlight']>
+
+function normalizeTotalHighlight(value: unknown): TotalHighlight {
+  return value === 'gross' ? 'gross' : 'net'
+}
 
 type ImportRecord = Record<string, unknown>
 
@@ -74,6 +80,7 @@ type QuotePrintSource = {
   note: string
   discountType: 'none' | 'percent' | 'amount'
   discountValue: string
+  totalHighlight: TotalHighlight
   items: QuoteItem[]
 }
 
@@ -337,6 +344,7 @@ export default function QuotesPage() {
   const [note, setNote] = useState('')
   const [discountType, setDiscountType] = useState<'none' | 'percent' | 'amount'>('none')
   const [discountValue, setDiscountValue] = useState('')
+  const [totalHighlight, setTotalHighlight] = useState<TotalHighlight>('net')
   const [items, setItems] = useState<QuoteItem[]>([createQuoteItem()])
   const [materialQuote, setMaterialQuote] = useState<Quote | null>(null)
   const [selectedMaterialItemIds, setSelectedMaterialItemIds] = useState<string[]>([])
@@ -351,8 +359,8 @@ export default function QuotesPage() {
 
   const quoteDraft = useMemo<QuoteFormDraft>(() => ({
     editingId, customerId, quoteNumber, quoteDate, validUntil, status, title, customerName, contactName,
-    contactEmail, quoteKind, realizationNote, note, discountType, discountValue, items,
-  }), [contactEmail, contactName, customerId, customerName, discountType, discountValue, editingId, items, note, quoteDate, quoteKind, quoteNumber, realizationNote, status, title, validUntil])
+    contactEmail, quoteKind, realizationNote, note, discountType, discountValue, totalHighlight, items,
+  }), [contactEmail, contactName, customerId, customerName, discountType, discountValue, editingId, items, note, quoteDate, quoteKind, quoteNumber, realizationNote, status, title, totalHighlight, validUntil])
 
   const { clearDraft: clearQuoteDraft, lastSavedAt: quoteDraftSavedAt } = useFormDraft(
     userId ? `quote-form:${userId}` : null,
@@ -374,6 +382,7 @@ export default function QuotesPage() {
       setNote(draft.note || '')
       setDiscountType(draft.discountType || 'none')
       setDiscountValue(draft.discountValue || '')
+      setTotalHighlight(normalizeTotalHighlight(draft.totalHighlight))
       setItems(draft.items.length ? draft.items : [createQuoteItem()])
       setActiveSection('create')
       setNotice({ type: 'success', text: 'Obnovil sa rozpracovaný koncept cenovej ponuky.' })
@@ -546,6 +555,7 @@ export default function QuotesPage() {
     setNote('')
     setDiscountType('none')
     setDiscountValue('')
+    setTotalHighlight('net')
     setItems([createQuoteItem()])
   }
 
@@ -668,6 +678,7 @@ export default function QuotesPage() {
       )
       setNote(importString(getImportValue(source, 'note', 'terms', 'poznamka', 'poznámka')))
       setDiscountType(nextDiscountType)
+      setTotalHighlight(normalizeTotalHighlight(getImportValue(source, 'total_highlight', 'totalHighlight')))
       setDiscountValue(nextDiscountType === 'none' ? '' : importNumberString(getImportValue(source, 'discount_value', 'discountValue', 'zlava', 'zľava')))
       setItems(importedItems)
       setActiveSection('create')
@@ -738,6 +749,7 @@ export default function QuotesPage() {
     setNote(quote.note || '')
     setDiscountType((quote.discount_type === 'percent' || quote.discount_type === 'amount') ? quote.discount_type : 'none')
     setDiscountValue(quote.discount_value ? String(quote.discount_value).replace('.', ',') : '')
+    setTotalHighlight(normalizeTotalHighlight(quote.total_highlight))
     setItems(normalizeItems(quote.items))
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -867,6 +879,7 @@ export default function QuotesPage() {
     setNote(quote.note || '')
     setDiscountType((quote.discount_type === 'percent' || quote.discount_type === 'amount') ? quote.discount_type : 'none')
     setDiscountValue(quote.discount_value ? String(quote.discount_value).replace('.', ',') : '')
+    setTotalHighlight(normalizeTotalHighlight(quote.total_highlight))
     setItems(normalizeItems(quote.items).map((item) => ({ ...item, id: createQuoteItem().id })))
     setNotice({ type: 'success', text: `Ponuka je skopírovaná ako nová rozpracovaná ponuka ${nextNumber}.` })
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -1036,6 +1049,7 @@ export default function QuotesPage() {
       note: note.trim() || null,
       discount_type: discountType,
       discount_value: discountType === 'none' ? 0 : parseMoney(discountValue),
+      total_highlight: totalHighlight,
       items: prepareQuoteItemsForStorage(cleanItems),
       updated_at: new Date().toISOString(),
     }
@@ -1049,7 +1063,9 @@ export default function QuotesPage() {
     setSaving(false)
 
     if (error) {
-      setNotice({ type: 'error', text: `Ponuka sa neuložila: ${error.message}` })
+      setNotice({ type: 'error', text: error.message.includes('total_highlight')
+        ? 'Pred uložením spusti v Supabase skript supabase-quotes-total-highlight.sql.'
+        : `Ponuka sa neuložila: ${error.message}` })
       return
     }
 
@@ -1251,6 +1267,7 @@ export default function QuotesPage() {
           note: quoteLike.note || '',
           discountType: (quoteLike.discount_type === 'percent' || quoteLike.discount_type === 'amount') ? quoteLike.discount_type : 'none',
           discountValue: quoteLike.discount_value ? String(quoteLike.discount_value) : '',
+          totalHighlight: normalizeTotalHighlight(quoteLike.total_highlight),
           items: normalizeItems(quoteLike.items),
         }
       : {
@@ -1266,6 +1283,7 @@ export default function QuotesPage() {
           note,
           discountType,
           discountValue,
+          totalHighlight,
           items: items.filter((item) => item.name.trim() || item.note.trim() || item.unitPrice.trim()),
         }
   }
@@ -1416,9 +1434,9 @@ export default function QuotesPage() {
       <div class="terms"><strong>Poznámka a podmienky</strong>${escapeHtml(termsText)}</div>
       <div class="totals">
         ${quoteTotals.discount > 0 ? `<div class="total-row muted"><span>Pôvodná cena bez DPH</span><strong>${formatMoney(quoteTotals.originalNet)}</strong></div><div class="total-row"><span>${discountLabel}</span><strong>- ${formatMoney(quoteTotals.discount)}</strong></div>` : ''}
-        <div class="total-row"><span>Celkom bez DPH</span><strong>${formatMoney(quoteTotals.net)}</strong></div>
+        <div class="total-row${source.totalHighlight === 'net' ? ' final' : ''}"><span>Celkom bez DPH</span><strong>${formatMoney(quoteTotals.net)}</strong></div>
         <div class="total-row"><span>${quoteTotals.vatLabel}</span><strong>${formatMoney(quoteTotals.vat)}</strong></div>
-        <div class="total-row final"><span>Celkom s DPH</span><strong>${formatMoney(quoteTotals.gross)}</strong></div>
+        <div class="total-row${source.totalHighlight === 'gross' ? ' final' : ''}"><span>Celkom s DPH</span><strong>${formatMoney(quoteTotals.gross)}</strong></div>
       </div>
     </section>
     <footer class="footer"><span>www.itspot.sk</span><span>info@itspot.sk</span><span>Cenová ponuka ${escapeHtml(source.number)}</span></footer>
@@ -1628,33 +1646,33 @@ export default function QuotesPage() {
     doc.text(pdfSafeText(termsText), margin + 4, y + 13, { maxWidth: 81 })
 
     const totalsX = 109
-    doc.setDrawColor(215, 221, 231)
-    doc.setLineWidth(0.25)
-    doc.rect(totalsX, y, 89, 8)
     doc.setFont(PDF_FONT_NAME, 'bold')
-    doc.setFontSize(8)
     doc.setTextColor(17, 24, 39)
-    doc.text('Celkom bez DPH', totalsX + 4, y + 5.5)
-    doc.text(formatMoney(quoteTotals.net), totalsX + 85, y + 5.5, { align: 'right' })
-    let totalsY = y + 8
-    if (quoteTotals.discount > 0) {
-      doc.rect(totalsX, totalsY, 89, 8)
+    let totalsY = y
+    function drawTotalRow(label: string, value: string, highlighted = false) {
+      if (highlighted) {
+        doc.setDrawColor(119, 210, 11)
+        doc.setFillColor(238, 251, 220)
+        doc.setLineWidth(0.7)
+        doc.rect(totalsX, totalsY, 89, 15, 'FD')
+      } else {
+        doc.setDrawColor(215, 221, 231)
+        doc.setLineWidth(0.25)
+        doc.rect(totalsX, totalsY, 89, 8)
+      }
       doc.setFontSize(8)
-      doc.text(pdfSafeText(discountLabel), totalsX + 4, totalsY + 5.5)
-      doc.text(`- ${formatMoney(quoteTotals.discount)}`, totalsX + 85, totalsY + 5.5, { align: 'right' })
-      totalsY += 8
+      doc.text(highlighted ? label.toUpperCase() : label, totalsX + 4, totalsY + (highlighted ? 9 : 5.5))
+      if (highlighted) doc.setFontSize(16)
+      doc.text(value, totalsX + 85, totalsY + (highlighted ? 10 : 5.5), { align: 'right' })
+      totalsY += highlighted ? 15 : 8
     }
-    doc.rect(totalsX, totalsY, 89, 8)
-    doc.setFontSize(8)
-    doc.text(pdfSafeText(quoteTotals.vatLabel), totalsX + 4, totalsY + 5.5)
-    doc.text(formatMoney(quoteTotals.vat), totalsX + 85, totalsY + 5.5, { align: 'right' })
-    doc.setDrawColor(119, 210, 11)
-    doc.setFillColor(238, 251, 220)
-    doc.setLineWidth(0.7)
-    doc.rect(totalsX, totalsY + 8, 89, 15, 'FD')
-    doc.text('CELKOM S DPH', totalsX + 4, totalsY + 17)
-    doc.setFontSize(16)
-    doc.text(formatMoney(quoteTotals.gross), totalsX + 85, totalsY + 18, { align: 'right' })
+
+    drawTotalRow('Celkom bez DPH', formatMoney(quoteTotals.net), source.totalHighlight === 'net')
+    if (quoteTotals.discount > 0) {
+      drawTotalRow(pdfSafeText(discountLabel), `- ${formatMoney(quoteTotals.discount)}`)
+    }
+    drawTotalRow(pdfSafeText(quoteTotals.vatLabel), formatMoney(quoteTotals.vat))
+    drawTotalRow('Celkom s DPH', formatMoney(quoteTotals.gross), source.totalHighlight === 'gross')
 
     const signY = Math.max(y + 46, pageHeight - 36)
     doc.setLineWidth(0.25)
@@ -2263,7 +2281,15 @@ export default function QuotesPage() {
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: isCompact ? '1fr' : '1fr 260px', gap: 8, marginTop: 6, alignItems: 'start' }}>
-              <div />
+              <div role="group" aria-labelledby="quote-total-highlight" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <strong id="quote-total-highlight" style={{ fontSize: 12 }}>Zvýrazniť celkom:</strong>
+                {(['net', 'gross'] as const).map((value) => (
+                  <button type="button" key={value} aria-pressed={totalHighlight === value} onClick={() => setTotalHighlight(value)}
+                    style={{ ...buttonStyle, ...(totalHighlight === value ? { background: '#101827', borderColor: '#101827', color: '#fff' } : {}) }}>
+                    {value === 'net' ? 'Bez DPH' : 'S DPH'}
+                  </button>
+                ))}
+              </div>
               <div style={{ border: '1px solid #dbe3ee', borderRadius: 7, overflow: 'hidden' }}>
                 {totals.discount > 0 && (
                   <>
@@ -2277,17 +2303,17 @@ export default function QuotesPage() {
                     </div>
                   </>
                 )}
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: 7, background: '#101827', color: '#fff', alignItems: 'baseline', fontSize: 13 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: 7, background: totalHighlight === 'net' ? '#101827' : undefined, color: totalHighlight === 'net' ? '#fff' : undefined, alignItems: 'baseline', fontSize: 13 }}>
                   <span>Celkom bez DPH</span>
-                  <strong style={{ fontSize: 19 }}>{formatMoney(totals.net)}</strong>
+                  <strong style={{ fontSize: totalHighlight === 'net' ? 19 : 13 }}>{formatMoney(totals.net)}</strong>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: 5, borderBottom: '1px solid #dbe3ee', fontSize: 12 }}>
                   <span>{totals.vatLabel}</span>
                   <strong>{formatMoney(totals.vat)}</strong>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: 5, color: '#64748b', fontSize: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: 7, background: totalHighlight === 'gross' ? '#101827' : undefined, color: totalHighlight === 'gross' ? '#fff' : undefined, alignItems: 'baseline', fontSize: 13 }}>
                   <span>Celkom s DPH</span>
-                  <strong>{formatMoney(totals.gross)}</strong>
+                  <strong style={{ fontSize: totalHighlight === 'gross' ? 19 : 13 }}>{formatMoney(totals.gross)}</strong>
                 </div>
               </div>
             </div>

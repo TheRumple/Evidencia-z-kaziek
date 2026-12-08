@@ -144,6 +144,7 @@ export type Quote = {
   note: string | null
   discount_type?: 'none' | 'percent' | 'amount' | null
   discount_value?: string | number | null
+  total_highlight?: 'net' | 'gross' | null
   items: unknown
   created_at?: string
   updated_at?: string
