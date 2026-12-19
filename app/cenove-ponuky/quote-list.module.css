@@ -1,0 +1,97 @@
+.list {
+  border: 1px solid #dbe3ee;
+  border-radius: 8px;
+  background: #fff;
+  --quote-columns: 76px minmax(0, 1fr) 132px 126px 88px 208px;
+}
+
+.head, .row {
+  display: grid;
+  grid-template-columns: var(--quote-columns);
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px 8px 13px;
+}
+
+.head {
+  background: #eef2f7;
+  border-radius: 7px 7px 0 0;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.row {
+  position: relative;
+  min-height: 56px;
+  border-top: 1px solid #e2e8f0;
+  border-left: 3px solid var(--status-accent, #cbd5e1);
+  padding-left: 10px;
+  color: #0f172a;
+}
+
+.row:nth-child(odd) { background: #f8fafc; }
+.row:hover, .row:focus-within { background: #f1f5f9; }
+.row:last-child { border-radius: 0 0 7px 7px; }
+.row[data-status="draft"] { --status-accent: #d97706; }
+.row[data-status="sent"] { --status-accent: #2563eb; }
+.row[data-status="approved"] { --status-accent: #16a34a; }
+.row[data-status="rejected"] { --status-accent: #dc2626; }
+.number, .amount, .date { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.number { font-size: 13px; font-weight: 850; }
+.identity { min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.title {
+  justify-self: start;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #1e3a8a;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.title:hover, .title:focus-visible { text-decoration: underline; }
+.customer, .date { color: #475569; font-size: 12px; }
+.indicators { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.followUp, .expiring {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 750;
+}
+.followUp { background: #fef3c7; color: #78350f; }
+.expiring { background: #e0f2fe; color: #0c4a6e; }
+.status { min-width: 0; }
+.amount { font-size: 13px; text-align: right; }
+.amountLabel { display: none; }
+.actions { display: flex; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
+.actionAnchor { position: relative; }
+.end { text-align: right; }
+
+@media (max-width: 1020px) {
+  .head { display: none; }
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "number date" "identity identity" "status amount" "actions actions";
+    gap: 8px 6px;
+    padding: 9px 10px;
+  }
+  .number { grid-area: number; }
+  .identity { grid-area: identity; }
+  .status { grid-area: status; max-width: 142px; }
+  .amount { grid-area: amount; }
+  .amountLabel { display: block; font-size: 10px; color: #475569; }
+  .date { grid-area: date; text-align: right; }
+  .actions { grid-area: actions; }
+  .actions button { min-height: 36px !important; }
+}

@@ -136,6 +136,7 @@ export type Quote = {
   quote_date: string
   valid_until: string | null
   status: 'draft' | 'sent' | 'approved' | 'rejected'
+  sent_at?: string | null
   title: string
   customer_name: string | null
   contact_name: string | null

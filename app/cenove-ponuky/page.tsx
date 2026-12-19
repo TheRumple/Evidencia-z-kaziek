@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ChevronDown, ChevronUp, MoreHorizontal, Trash2 } from 'lucide-react'
+import { ArrowLeft, Bell, ChevronDown, ChevronUp, MoreHorizontal, Trash2 } from 'lucide-react'
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { BrandLogo } from '@/components/BrandLogo'
@@ -13,6 +13,7 @@ import type { Customer, Notice, Quote } from '@/lib/dashboard-types'
 import { PDF_FONT_NAME, formatDate, getTodayDate, loadFirstAvailableImage, pdfSafeText, registerPdfFont } from '@/lib/dashboard-utils'
 import { supabase } from '@/lib/supabase'
 import { useFormDraft } from '@/lib/use-form-draft'
+import quoteList from './quote-list.module.css'
 
 type QuoteItem = {
   id: string
@@ -147,6 +148,18 @@ function addDays(dateValue: string, days: number) {
   if (Number.isNaN(date.getTime())) return getTodayDate()
   date.setDate(date.getDate() + days)
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function isQuoteExpiring(quote: Quote, today: string) {
+  if (!quote.valid_until || (quote.status !== 'draft' && quote.status !== 'sent')) return false
+  const daysLeft = (Date.parse(quote.valid_until) - Date.parse(today)) / DAY_MS
+  return daysLeft >= 0 && daysLeft <= 3
+}
+
+function needsQuoteFollowUp(quote: Quote, now: number) {
+  return quote.status === 'sent' && !!quote.sent_at && now - Date.parse(quote.sent_at) >= 7 * DAY_MS
 }
 
 function parseMoney(value: string) {
@@ -357,6 +370,8 @@ export default function QuotesPage() {
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
+  const [listNow, setListNow] = useState(Date.now)
+  const [listToday, setListToday] = useState(getTodayDate)
   const [activeSection, setActiveSection] = useState<'create' | 'list'>('list')
   const [drafts, setDrafts] = useState<QuoteDrafts>({})
   const [editorKey, setEditorKey] = useState('')
@@ -519,11 +534,27 @@ export default function QuotesPage() {
     return rates.length === 1 ? rates[0] : 'mixed'
   }, [items])
 
+  useEffect(() => {
+    function refreshListDate() {
+      setListNow(Date.now())
+      setListToday(getTodayDate())
+    }
+
+    const timer = window.setInterval(refreshListDate, 60_000)
+    window.addEventListener('focus', refreshListDate)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshListDate)
+    }
+  }, [])
+
   const filteredQuotes = useMemo(() => {
     const term = search.trim().toLowerCase()
     return quotes
       .filter((quote) => {
-        const matchesStatus = statusFilter === 'all' || quote.status === statusFilter
+        const matchesStatus = statusFilter === 'expiring'
+          ? isQuoteExpiring(quote, listToday)
+          : statusFilter === 'all' || quote.status === statusFilter
         const matchesSearch =
           !term ||
           quote.quote_number.toLowerCase().includes(term) ||
@@ -532,7 +563,7 @@ export default function QuotesPage() {
         return matchesStatus && matchesSearch
       })
       .sort((a, b) => b.quote_number.localeCompare(a.quote_number, 'sk', { numeric: true }))
-  }, [quotes, search, statusFilter])
+  }, [quotes, search, statusFilter, listToday])
 
   async function loadData(currentUserId: string) {
     setLoading(true)
@@ -1911,10 +1942,10 @@ export default function QuotesPage() {
   function renderQuoteActions(quote: Quote) {
     const expanded = openActions === quote.id
     const actionStyle: CSSProperties = { ...buttonStyle, textAlign: 'left', display: 'block', width: '100%', boxSizing: 'border-box', borderColor: 'transparent' }
-    return <div data-quote-actions style={{ display: 'flex', gap: 5, justifyContent: isCompact ? 'flex-start' : 'flex-end', flexWrap: 'wrap' }}>
+    return <div data-quote-actions className={quoteList.actions}>
       <button type="button" style={buttonStyle} onClick={() => showQuote(quote)}>Ukáž ponuku</button>
       <button type="button" style={buttonStyle} onClick={() => startEdit(quote)} disabled={!draftReady || saving}>Upraviť</button>
-      <div style={{ position: 'relative' }}>
+      <div className={quoteList.actionAnchor}>
         <button type="button" title="Ďalšie akcie" aria-label={`Ďalšie akcie pre ponuku ${quote.quote_number}`} aria-expanded={expanded}
           style={{ ...buttonStyle, display: 'grid', placeItems: 'center', width: 32, padding: 0 }}
           onClick={() => setOpenActions(expanded ? '' : quote.id)}><MoreHorizontal size={17}/></button>
@@ -2508,8 +2539,8 @@ export default function QuotesPage() {
               <input style={{ ...inputStyle, width: isNarrow ? '100%' : 245 }} value={search} onChange={(event) => { setSearch(event.target.value); setOpenActions('') }} placeholder="Číslo, zákazník alebo názov" aria-label="Hľadať ponuku" />
             </div>
           </div>
-          <div role="group" aria-label="Filtrovať podľa stavu" style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 8 }}>
-            {Object.entries({ all: 'Všetky', draft: 'Rozpracované', sent: 'Odoslané', approved: 'Schválené', rejected: 'Zamietnuté' }).map(([value, label]) => (
+          <div role="group" aria-label="Filtrovať ponuky" style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 8 }}>
+            {Object.entries({ all: 'Všetky', draft: 'Rozpracované', sent: 'Odoslané', approved: 'Schválené', rejected: 'Zamietnuté', expiring: 'Končí platnosť' }).map(([value, label]) => (
               <button type="button" key={value} aria-pressed={statusFilter === value} style={tabButtonStyle(statusFilter === value)} onClick={() => { setStatusFilter(value); setOpenActions('') }}>{label}</button>
             ))}
           </div>
@@ -2524,55 +2555,36 @@ export default function QuotesPage() {
             </div>
           ) : null}
 
-          <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, background: '#fff' }}>
-            {!isCompact && filteredQuotes.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: '105px minmax(0, 1fr) minmax(0, 1.5fr) 142px 105px 88px 210px', gap: 8, alignItems: 'center', background: '#f8fafc', color: '#475569', fontSize: 10, fontWeight: 950, letterSpacing: '0.06em', textTransform: 'uppercase', padding: '7px 8px', borderBottom: '1px solid #e2e8f0' }}>
-                <span>Číslo</span>
-                <span>Zákazník</span>
-                <span>Názov</span>
-                <span>Stav</span>
-                <span style={{ textAlign: 'right' }}>Bez DPH</span>
-                <span>Dátum</span>
-                <span style={{ textAlign: 'right' }}>Akcie</span>
-              </div>
-            )}
-            {filteredQuotes.map((quote, index) => {
-              const quoteItems = normalizeItems(quote.items)
+          {filteredQuotes.length > 0 && <div className={quoteList.list}>
+            <div className={quoteList.head} aria-hidden="true">
+              <span>Číslo</span>
+              <span>Ponuka / zákazník</span>
+              <span>Stav</span>
+              <span className={quoteList.end}>Bez DPH</span>
+              <span>Vystavená</span>
+              <span className={quoteList.end}>Akcie</span>
+            </div>
+            {filteredQuotes.map((quote) => {
               const quoteDiscountType = (quote.discount_type === 'percent' || quote.discount_type === 'amount') ? quote.discount_type : 'none'
-              const quoteTotals = getQuoteTotals(quoteItems, quoteDiscountType, quote.discount_value ? String(quote.discount_value) : '')
-
-              if (isCompact) {
-                return (
-                  <div key={quote.id} style={{ display: 'grid', gap: 6, padding: 9, borderTop: index === 0 ? 'none' : '1px solid #e2e8f0' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
-                      <div>
-                        <strong>{quote.quote_number}</strong>
-                        <div style={{ fontWeight: 950 }}>{quote.title}</div>
-                        <div style={{ color: '#64748b', fontWeight: 800, fontSize: 12 }}>{quote.customer_name || 'Bez zákazníka'} · {formatMoney(quoteTotals.net)} bez DPH</div>
-                      </div>
-                      <select
-                        style={{ ...inputStyle, ...statusStyle[quote.status], minHeight: 34, width: 142, padding: '4px 8px', fontWeight: 950, fontSize: 12 }}
-                        value={quote.status}
-                        onChange={(event) => void updateQuoteStatus(quote, event.target.value as Quote['status'])}
-                        disabled={saving}
-                      >
-                        {Object.entries(STATUS_LABELS).map(([value, label]) => (
-                          <option key={value} value={value}>{label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    {renderQuoteActions(quote)}
-                  </div>
-                )
-              }
+              const quoteTotals = getQuoteTotals(normalizeItems(quote.items), quoteDiscountType, quote.discount_value ? String(quote.discount_value) : '')
 
               return (
-                <div key={quote.id} style={{ display: 'grid', gridTemplateColumns: '105px minmax(0, 1fr) minmax(0, 1.5fr) 142px 105px 88px 210px', gap: 8, alignItems: 'center', padding: '6px 8px', borderTop: index === 0 ? 'none' : '1px solid #e2e8f0', background: index % 2 ? '#fbfdff' : '#fff' }}>
-                  <strong style={{ fontSize: 13 }}>{quote.quote_number}</strong>
-                  <div style={{ color: '#334155', fontWeight: 900, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{quote.customer_name || 'Bez zákazníka'}</div>
-                  <div style={{ fontWeight: 950, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{quote.title}</div>
+                <div key={quote.id} className={quoteList.row} data-status={quote.status}>
+                  <strong className={quoteList.number}>{quote.quote_number}</strong>
+                  <div className={quoteList.identity}>
+                    <button type="button" className={quoteList.title} onClick={() => showQuote(quote)}>{quote.title}</button>
+                    <span className={quoteList.customer}>{quote.customer_name || 'Bez zákazníka'}</span>
+                    {(needsQuoteFollowUp(quote, listNow) || isQuoteExpiring(quote, listToday)) && (
+                      <div className={quoteList.indicators}>
+                        {needsQuoteFollowUp(quote, listNow) && <span className={quoteList.followUp}><Bell size={12} aria-hidden="true" />Pripomenúť sa</span>}
+                        {isQuoteExpiring(quote, listToday) && <span className={quoteList.expiring}>Platí do <time dateTime={quote.valid_until ?? undefined}>{formatDate(quote.valid_until)}</time></span>}
+                      </div>
+                    )}
+                  </div>
                   <select
-                    style={{ ...inputStyle, ...statusStyle[quote.status], minHeight: 34, padding: '4px 8px', fontWeight: 950, fontSize: 12 }}
+                    className={quoteList.status}
+                    style={{ ...inputStyle, ...statusStyle[quote.status], minHeight: 34, padding: '4px 8px' }}
+                    aria-label={`Stav ponuky ${quote.quote_number}`}
                     value={quote.status}
                     onChange={(event) => void updateQuoteStatus(quote, event.target.value as Quote['status'])}
                     disabled={saving}
@@ -2581,13 +2593,13 @@ export default function QuotesPage() {
                       <option key={value} value={value}>{label}</option>
                     ))}
                   </select>
-                  <strong style={{ textAlign: 'right', fontSize: 13 }}>{formatMoney(quoteTotals.net)}</strong>
-                  <div style={{ color: '#64748b', fontWeight: 800, fontSize: 12 }}>{formatDate(quote.quote_date)}</div>
+                  <div className={quoteList.amount}><strong>{formatMoney(quoteTotals.net)}</strong><span className={quoteList.amountLabel}>bez DPH</span></div>
+                  <time className={quoteList.date} dateTime={quote.quote_date}>{formatDate(quote.quote_date)}</time>
                   {renderQuoteActions(quote)}
                 </div>
               )
             })}
-          </div>
+          </div>}
         </section>
         )}
 
