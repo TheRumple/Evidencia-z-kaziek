@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ChevronDown, ChevronUp, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronUp, MoreHorizontal, Trash2 } from 'lucide-react'
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { BrandLogo } from '@/components/BrandLogo'
@@ -45,6 +45,8 @@ type QuoteFormDraft = {
   totalHighlight: TotalHighlight
   items: QuoteItem[]
 }
+type QuoteDrafts = Record<string, QuoteFormDraft>
+type StoredQuoteDrafts = QuoteFormDraft | { drafts: QuoteDrafts }
 
 const STATUS_LABELS: Record<Quote['status'], string> = {
   draft: 'Rozpracovaná',
@@ -356,6 +358,10 @@ export default function QuotesPage() {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [activeSection, setActiveSection] = useState<'create' | 'list'>('list')
+  const [drafts, setDrafts] = useState<QuoteDrafts>({})
+  const [editorKey, setEditorKey] = useState('')
+  const originalEditor = useRef<QuoteFormDraft | null>(null)
+  const [openActions, setOpenActions] = useState('')
   const [showImport, setShowImport] = useState(false)
   const [importText, setImportText] = useState('')
   const [isCompact, setIsCompact] = useState(false)
@@ -366,11 +372,31 @@ export default function QuotesPage() {
     contactEmail, quoteKind, realizationNote, note, discountType, discountValue, totalHighlight, items,
   }), [contactEmail, contactName, customerId, customerName, discountType, discountValue, editingId, items, note, quoteDate, quoteKind, quoteNumber, realizationNote, status, title, totalHighlight, validUntil])
 
-  const { clearDraft: clearQuoteDraft, lastSavedAt: quoteDraftSavedAt } = useFormDraft(
+  const hasDraftContent = Boolean(title.trim() || customerName.trim() || note.trim() || contactName.trim() || contactEmail.trim() || discountType !== 'none' || totalHighlight !== 'net' || realizationNote !== MATERIAL_DELIVERY_NOTE || items.some((item) => item.name.trim() || item.note.trim() || item.unitPrice.trim() || item.imageUrl || item.imageDataUrl))
+  const editorChanged = activeSection === 'create' && Boolean(editorKey) && (originalEditor.current
+    ? JSON.stringify(originalEditor.current) !== JSON.stringify(quoteDraft)
+    : hasDraftContent)
+  const currentDrafts = useMemo(() => {
+    if (!editorChanged) return drafts
+    const next = { ...drafts }
+    delete next[editorKey]
+    next[editorKey] = quoteDraft
+    return next
+  }, [drafts, editorChanged, editorKey, quoteDraft])
+  const storedDrafts = useMemo(() => ({ drafts: currentDrafts }), [currentDrafts])
+
+  const { persistDraft, draftReady } = useFormDraft<StoredQuoteDrafts>(
     userId ? `quote-form:${userId}` : null,
-    quoteDraft,
-    (draft) => {
-      if (!draft || !Array.isArray(draft.items)) return
+    storedDrafts,
+    (stored) => {
+      if (!stored) return
+      if ('drafts' in stored) setDrafts(stored.drafts)
+      else if (Array.isArray(stored.items)) setDrafts({ [stored.editingId || 'new:previous']: stored })
+    },
+    editorChanged,
+  )
+
+  function applyDraft(draft: QuoteFormDraft) {
       setEditingId(draft.editingId || '')
       setCustomerId(draft.customerId || '')
       setQuoteNumber(draft.quoteNumber || '')
@@ -388,11 +414,53 @@ export default function QuotesPage() {
       setDiscountValue(draft.discountValue || '')
       setTotalHighlight(normalizeTotalHighlight(draft.totalHighlight))
       setItems(draft.items.length ? draft.items : [createQuoteItem()])
-      setActiveSection('create')
-      setNotice({ type: 'success', text: 'Obnovil sa rozpracovaný koncept cenovej ponuky.' })
-    },
-    activeSection === 'create' && Boolean(title.trim() || customerName.trim() || note.trim() || items.some((item) => item.name.trim() || item.note.trim() || item.unitPrice.trim() || item.imageUrl || item.imageDataUrl)),
-  )
+  }
+
+  function storeDrafts(next: QuoteDrafts) {
+    setDrafts(next)
+    void persistDraft({ drafts: next }).then((saved) => {
+      if (!saved) setNotice({ type: 'error', text: 'Koncept sa nepodarilo uložiť do prehliadača. Zatiaľ je dostupný v otvorenej aplikácii.' })
+    })
+  }
+
+  function rememberEditor() {
+    if (editorChanged) storeDrafts(currentDrafts)
+  }
+
+  function backToQuotes() {
+    rememberEditor()
+    setActiveSection('list')
+    setOpenActions('')
+    setNotice(null)
+    window.scrollTo({ top: 0 })
+  }
+
+  function resumeDraft(key: string, draft: QuoteFormDraft) {
+    rememberEditor()
+    setOpenActions('')
+    originalEditor.current = null
+    setEditorKey(key)
+    applyDraft(draft)
+    setNotice(null)
+    setActiveSection('create')
+    window.scrollTo({ top: 0 })
+  }
+
+  useEffect(() => {
+    if (!openActions) return
+    function closeOutside(event: PointerEvent) {
+      if (event.target instanceof Element && !event.target.closest('[data-quote-actions]')) setOpenActions('')
+    }
+    function closeWithEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpenActions('')
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('keydown', closeWithEscape)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('keydown', closeWithEscape)
+    }
+  }, [openActions])
 
   useEffect(() => {
     let mounted = true
@@ -503,8 +571,9 @@ export default function QuotesPage() {
     const year = String(safeDate.getFullYear()).slice(-2)
     const month = String(safeDate.getMonth() + 1).padStart(2, '0')
     const prefix = `${year}${month}`
-    const lastNumberInMonth = quotes.reduce((highest, quote) => {
-      const match = String(quote.quote_number || '').trim().match(new RegExp(`^${prefix}(\\d{2,})$`))
+    const numbers = [...quotes.map((quote) => quote.quote_number), ...Object.values(currentDrafts).map((draft) => draft.quoteNumber)]
+    const lastNumberInMonth = numbers.reduce((highest, number) => {
+      const match = String(number || '').trim().match(new RegExp(`^${prefix}(\\d{2,})$`))
       if (!match) return highest
       const order = Number(match[1])
       return Number.isFinite(order) ? Math.max(highest, order) : highest
@@ -516,7 +585,7 @@ export default function QuotesPage() {
     const date = new Date(dateValue)
     const safeDate = Number.isNaN(date.getTime()) ? new Date() : date
     const prefix = `${String(safeDate.getFullYear()).slice(-2)}${String(safeDate.getMonth() + 1).padStart(2, '0')}`
-    const localNumbers = quotes.map((quote) => String(quote.quote_number || '').trim())
+    const localNumbers = [...quotes.map((quote) => quote.quote_number), ...Object.values(currentDrafts).map((draft) => draft.quoteNumber)].map((number) => String(number || '').trim())
 
     if (!userId) return generateQuoteNumber(dateValue)
 
@@ -564,11 +633,16 @@ export default function QuotesPage() {
   }
 
   async function startNewQuote() {
+    if (!draftReady || saving) return
     const today = getTodayDate()
-    clearQuoteDraft()
+    setSaving(true)
+    const nextNumber = await getNextQuoteNumber(today).finally(() => setSaving(false))
+    rememberEditor()
+    originalEditor.current = null
+    setEditorKey(`new:${createQuoteItem().id}`)
     resetForm()
     setActiveSection('create')
-    const nextNumber = await getNextQuoteNumber(today)
+    setOpenActions('')
     setQuoteNumber(nextNumber)
     setNotice({ type: 'success', text: `Nová cenová ponuka ${nextNumber} je pripravená.` })
     window.setTimeout(() => {
@@ -665,6 +739,9 @@ export default function QuotesPage() {
       const today = getTodayDate()
       const nextNumber = await getNextQuoteNumber(today)
 
+      rememberEditor()
+      originalEditor.current = null
+      setEditorKey(`new:${createQuoteItem().id}`)
       setEditingId('')
       setCustomerId(matchedCustomer?.id || '')
       setQuoteNumber(nextNumber)
@@ -737,24 +814,38 @@ export default function QuotesPage() {
   }
 
   function startEdit(quote: Quote) {
+    if (!draftReady) return
+    if (currentDrafts[quote.id]) {
+      resumeDraft(quote.id, currentDrafts[quote.id])
+      return
+    }
+    rememberEditor()
+    const kind = getQuoteKindFromRealization(quote.realization_note)
+    const draft: QuoteFormDraft = {
+      editingId: quote.id,
+      customerId: quote.customer_id || '',
+      quoteNumber: quote.quote_number,
+      quoteDate: quote.quote_date || getTodayDate(),
+      validUntil: quote.valid_until || addDays(getTodayDate(), 14),
+      status: quote.status,
+      title: quote.title || '',
+      customerName: quote.customer_name || '',
+      contactName: quote.contact_name || '',
+      contactEmail: quote.contact_email || '',
+      quoteKind: kind,
+      realizationNote: quote.realization_note || MATERIAL_DELIVERY_NOTE,
+      note: quote.note || '',
+      discountType: quote.discount_type === 'percent' || quote.discount_type === 'amount' ? quote.discount_type : 'none',
+      discountValue: quote.discount_value ? String(quote.discount_value).replace('.', ',') : '',
+      totalHighlight: normalizeTotalHighlight(quote.total_highlight),
+      items: normalizeItems(quote.items),
+    }
+    originalEditor.current = draft
+    setEditorKey(quote.id)
+    applyDraft(draft)
+    setNotice(null)
+    setOpenActions('')
     setActiveSection('create')
-    setEditingId(quote.id)
-    setCustomerId(quote.customer_id || '')
-    setQuoteNumber(quote.quote_number)
-    setQuoteDate(quote.quote_date || getTodayDate())
-    setValidUntil(quote.valid_until || addDays(getTodayDate(), 14))
-    setStatus(quote.status)
-    setTitle(quote.title || '')
-    setCustomerName(quote.customer_name || '')
-    setContactName(quote.contact_name || '')
-    setContactEmail(quote.contact_email || '')
-    setQuoteKind(getQuoteKindFromRealization(quote.realization_note))
-    setRealizationNote(quote.realization_note || MATERIAL_DELIVERY_NOTE)
-    setNote(quote.note || '')
-    setDiscountType((quote.discount_type === 'percent' || quote.discount_type === 'amount') ? quote.discount_type : 'none')
-    setDiscountValue(quote.discount_value ? String(quote.discount_value).replace('.', ',') : '')
-    setTotalHighlight(normalizeTotalHighlight(quote.total_highlight))
-    setItems(normalizeItems(quote.items))
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
@@ -865,8 +956,13 @@ export default function QuotesPage() {
   }
 
   async function duplicateQuote(quote: Quote) {
+    if (!draftReady || saving) return
     const today = getTodayDate()
-    const nextNumber = await getNextQuoteNumber(today)
+    setSaving(true)
+    const nextNumber = await getNextQuoteNumber(today).finally(() => setSaving(false))
+    rememberEditor()
+    originalEditor.current = null
+    setEditorKey(`new:${createQuoteItem().id}`)
     setActiveSection('create')
     setEditingId('')
     setCustomerId(quote.customer_id || '')
@@ -1015,7 +1111,11 @@ export default function QuotesPage() {
     setQuotes((current) => current.filter((item) => item.id !== quote.id))
     const { error } = await supabase.from('quotes').update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', quote.id).eq('user_id', userId)
     if (error) { setQuotes(previous); setNotice({ type: 'error', text: `Ponuka sa nepresunula do koša: ${error.message}` }); return }
-    if (editingId === quote.id) startNewQuote()
+    if (currentDrafts[quote.id]) {
+      const next = { ...currentDrafts }
+      delete next[quote.id]
+      storeDrafts(next)
+    }
     setNotice({ type: 'success', text: `Ponuka ${quote.quote_number} bola presunutá do koša.` })
   }
 
@@ -1078,8 +1178,13 @@ export default function QuotesPage() {
       const withoutSaved = current.filter((quote) => quote.id !== saved.id)
       return [saved, ...withoutSaved]
     })
-    startEdit(saved)
-    clearQuoteDraft()
+    const remaining = { ...currentDrafts }
+    delete remaining[editorKey]
+    storeDrafts(remaining)
+    setEditingId('')
+    setEditorKey('')
+    setActiveSection('list')
+    window.scrollTo({ top: 0 })
     setNotice({ type: 'success', text: editingId ? 'Ponuka bola upravená.' : 'Ponuka bola uložená.' })
   }
 
@@ -1252,7 +1357,7 @@ export default function QuotesPage() {
 
     const savedQuote = updatedQuote as Quote
     setQuotes((current) => current.map((item) => (item.id === savedQuote.id ? savedQuote : item)))
-    if (editingId === savedQuote.id) startEdit(savedQuote)
+    if (editingId === savedQuote.id) setStatus(savedQuote.status)
     setNotice({ type: 'success', text: `Zo schválenej ponuky ${quote.quote_number} vznikla nová zákazka.` })
   }
 
@@ -1803,6 +1908,28 @@ export default function QuotesPage() {
     color: active ? '#fff' : '#0f172a',
   })
 
+  function renderQuoteActions(quote: Quote) {
+    const expanded = openActions === quote.id
+    const actionStyle: CSSProperties = { ...buttonStyle, textAlign: 'left', display: 'block', width: '100%', boxSizing: 'border-box', borderColor: 'transparent' }
+    return <div data-quote-actions style={{ display: 'flex', gap: 5, justifyContent: isCompact ? 'flex-start' : 'flex-end', flexWrap: 'wrap' }}>
+      <button type="button" style={buttonStyle} onClick={() => showQuote(quote)}>Ukáž ponuku</button>
+      <button type="button" style={buttonStyle} onClick={() => startEdit(quote)} disabled={!draftReady || saving}>Upraviť</button>
+      <div style={{ position: 'relative' }}>
+        <button type="button" title="Ďalšie akcie" aria-label={`Ďalšie akcie pre ponuku ${quote.quote_number}`} aria-expanded={expanded}
+          style={{ ...buttonStyle, display: 'grid', placeItems: 'center', width: 32, padding: 0 }}
+          onClick={() => setOpenActions(expanded ? '' : quote.id)}><MoreHorizontal size={17}/></button>
+        {expanded && <div role="group" aria-label="Ďalšie akcie" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 20, width: 180, maxWidth: 'calc(100vw - 32px)', padding: 4, background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, boxShadow: '0 12px 24px #0f172a26' }}>
+          <button type="button" style={actionStyle} disabled={!draftReady || saving} onClick={() => { setOpenActions(''); void duplicateQuote(quote) }}>Vytvoriť kópiu</button>
+          <button type="button" style={actionStyle} onClick={() => { setOpenActions(''); void sendQuoteEmail(quote) }}>Odoslať e-mailom</button>
+          <button type="button" style={actionStyle} onClick={() => { setOpenActions(''); openMaterialImport(quote) }}>Pridať do nákupu</button>
+          <button type="button" style={actionStyle} disabled={saving} onClick={() => { setOpenActions(''); void createOrderFromQuote(quote) }}>Vytvoriť zákazku</button>
+          <Link href={getDeliveryProtocolHref(quote.id)} style={actionStyle}>Odovzdávací protokol</Link>
+          <button type="button" style={{ ...actionStyle, color: '#b91c1c' }} onClick={() => { setOpenActions(''); void deleteQuote(quote) }}>Presunúť do koša</button>
+        </div>}
+      </div>
+    </div>
+  }
+
   const workflowStepStyle = (active: boolean, tone: CSSProperties = {}): CSSProperties => ({
     ...buttonStyle,
     borderColor: active ? '#77d20b' : '#cbd5e1',
@@ -1825,21 +1952,15 @@ export default function QuotesPage() {
               <div style={{ color: '#64748b', fontWeight: 800, fontSize: 13 }}>Tvorba, evidencia a odosielanie ponúk</div>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <Link href="/" style={buttonStyle}>Domov</Link>
-            <button type="button" style={buttonStyle} onClick={() => setShowImport(true)}>Importovať ponuku</button>
-            <button type="button" style={primaryButtonStyle} onClick={startNewQuote}>+ Nová ponuka</button>
-          </div>
+          {activeSection === 'list' && <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button type="button" style={buttonStyle} disabled={!draftReady || saving} onClick={() => setShowImport(true)}>Importovať ponuku</button>
+            <button type="button" style={primaryButtonStyle} disabled={!draftReady || saving} onClick={startNewQuote}>+ Nová ponuka</button>
+          </div>}
         </header>
 
-        <div style={{ ...boxStyle, padding: 6, marginBottom: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button type="button" style={tabButtonStyle(activeSection === 'create')} onClick={() => setActiveSection('create')}>
-            Tvorba ponuky
-          </button>
-          <button type="button" style={tabButtonStyle(activeSection === 'list')} onClick={() => setActiveSection('list')}>
-            Uložené ponuky ({quotes.length})
-          </button>
-        </div>
+        {activeSection === 'create' && <div style={{ marginBottom: 8 }}>
+          <button type="button" style={{ ...buttonStyle, display: 'inline-flex', gap: 6, alignItems: 'center' }} disabled={saving} onClick={backToQuotes}><ArrowLeft size={15}/> Späť na ponuky</button>
+        </div>}
 
         {notice && (
           <div style={{ ...boxStyle, padding: 14, marginBottom: 16, borderColor: notice.type === 'success' ? '#86efac' : '#fecaca', color: notice.type === 'success' ? '#166534' : '#991b1b' }}>
@@ -1929,8 +2050,7 @@ export default function QuotesPage() {
               <div style={{ color: '#77d20b', fontSize: 12, fontWeight: 950, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
                 {editingId ? 'Úprava ponuky' : 'Nová ponuka'}
               </div>
-              <h2 style={{ margin: 0, fontSize: 18 }}>Základné údaje</h2>
-              {quoteDraftSavedAt && <small style={{ color: '#64748b', fontWeight: 800 }}>Koncept uložený automaticky</small>}
+              <h2 style={{ margin: 0, fontSize: 18, overflowWrap: 'anywhere' }}>{[quoteNumber, customerName || title].filter(Boolean).join(' · ') || 'Základné údaje'}</h2>
             </div>
 
             <div style={{ display: 'grid', gap: 7, padding: '8px 10px', background: '#eef2f7', borderLeft: '4px solid #475569' }}>
@@ -2323,7 +2443,7 @@ export default function QuotesPage() {
             </div>
 
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
-              <button type="button" style={primaryButtonStyle} onClick={saveQuote} disabled={saving}>{saving ? 'Ukladám...' : 'Uložiť ponuku'}</button>
+              <button type="button" style={primaryButtonStyle} onClick={saveQuote} disabled={saving}>{saving ? 'Ukladám...' : 'Uložiť a späť do zoznamu'}</button>
               <button type="button" style={buttonStyle} onClick={() => showQuote()}>Ukáž ponuku</button>
               <button type="button" style={buttonStyle} onClick={() => sendQuoteEmail()}>Odoslať mailom</button>
               {editingId && <Link href={getDeliveryProtocolHref(editingId)} style={buttonStyle}>Odovzdávací protokol</Link>}
@@ -2353,10 +2473,28 @@ export default function QuotesPage() {
                   Pridať do nákupu
                 </button>
               )}
-              {editingId && <button type="button" style={buttonStyle} onClick={startNewQuote}>Zrušiť úpravu</button>}
             </div>
           </div>
         </section>
+        )}
+
+        {activeSection === 'list' && Object.keys(drafts).length > 0 && (
+          <section aria-label="Koncepty ponúk" style={{ ...boxStyle, padding: 10, marginTop: 8 }}>
+            <h2 style={{ margin: '0 0 6px', fontSize: 14 }}>Koncepty ponúk</h2>
+            {Object.entries(drafts).reverse().map(([key, draft]) => <div key={key} style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '7px 0', borderTop: '1px solid #e2e8f0' }}>
+              <strong style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{[draft.quoteNumber, draft.customerName, draft.title].filter(Boolean).join(' · ') || 'Rozpísaná ponuka'}</strong>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" style={buttonStyle} disabled={saving} onClick={() => resumeDraft(key, draft)}>Pokračovať</button>
+                <button type="button" style={{ ...buttonStyle, color: '#b91c1c' }} title="Zahodiť koncept" aria-label="Zahodiť koncept"
+                  disabled={saving} onClick={() => {
+                    if (!window.confirm('Zahodiť rozpísané zmeny? Uloženej ponuky sa to nedotkne.')) return
+                    const next = { ...drafts }
+                    delete next[key]
+                    storeDrafts(next)
+                  }}><Trash2 size={14}/></button>
+              </div>
+            </div>)}
+          </section>
         )}
 
         {activeSection === 'list' && (
@@ -2364,32 +2502,31 @@ export default function QuotesPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
             <div>
               <div style={{ color: '#77d20b', fontSize: 12, fontWeight: 950, letterSpacing: '0.08em', textTransform: 'uppercase' }}>Evidencia</div>
-              <h2 style={{ margin: 0, fontSize: 18 }}>Uložené ponuky</h2>
+              <h2 style={{ margin: 0, fontSize: 18 }}>Uložené ponuky ({quotes.length})</h2>
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <input style={{ ...inputStyle, width: isNarrow ? '100%' : 240 }} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Hľadať..." />
-              <select style={{ ...inputStyle, width: isNarrow ? '100%' : 160 }} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-                <option value="all">Všetky stavy</option>
-                {Object.entries(STATUS_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
-              </select>
+              <input style={{ ...inputStyle, width: isNarrow ? '100%' : 245 }} value={search} onChange={(event) => { setSearch(event.target.value); setOpenActions('') }} placeholder="Číslo, zákazník alebo názov" aria-label="Hľadať ponuku" />
             </div>
+          </div>
+          <div role="group" aria-label="Filtrovať podľa stavu" style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 8 }}>
+            {Object.entries({ all: 'Všetky', draft: 'Rozpracované', sent: 'Odoslané', approved: 'Schválené', rejected: 'Zamietnuté' }).map(([value, label]) => (
+              <button type="button" key={value} aria-pressed={statusFilter === value} style={tabButtonStyle(statusFilter === value)} onClick={() => { setStatusFilter(value); setOpenActions('') }}>{label}</button>
+            ))}
           </div>
 
           {loading ? <div style={{ color: '#64748b', fontWeight: 800 }}>Načítavam...</div> : null}
           {!loading && filteredQuotes.length === 0 ? (
             <div style={{ display: 'grid', gap: 12, color: '#64748b', fontWeight: 800 }}>
-              <div>Zatiaľ tu nie sú žiadne ponuky.</div>
-              <button type="button" style={{ ...primaryButtonStyle, width: 'fit-content' }} onClick={importFlowiiQuote260802} disabled={saving}>
+              <div>{search.trim() || statusFilter !== 'all' ? 'Žiadna ponuka nezodpovedá vyhľadávaniu alebo filtru.' : 'Zatiaľ tu nie sú žiadne ponuky.'}</div>
+              {!quotes.length && !search.trim() && statusFilter === 'all' && <button type="button" style={{ ...buttonStyle, width: 'fit-content' }} onClick={importFlowiiQuote260802} disabled={saving || !draftReady}>
                 {saving ? 'Ukladám...' : 'Uložiť ponuku 260802 z Flowii'}
-              </button>
+              </button>}
             </div>
           ) : null}
 
-          <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden', background: '#fff' }}>
+          <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, background: '#fff' }}>
             {!isCompact && filteredQuotes.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: '105px 1.05fr 1.6fr 142px 118px 88px 350px', gap: 8, alignItems: 'center', background: '#f8fafc', color: '#475569', fontSize: 10, fontWeight: 950, letterSpacing: '0.06em', textTransform: 'uppercase', padding: '7px 8px', borderBottom: '1px solid #e2e8f0' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '105px minmax(0, 1fr) minmax(0, 1.5fr) 142px 105px 88px 210px', gap: 8, alignItems: 'center', background: '#f8fafc', color: '#475569', fontSize: 10, fontWeight: 950, letterSpacing: '0.06em', textTransform: 'uppercase', padding: '7px 8px', borderBottom: '1px solid #e2e8f0' }}>
                 <span>Číslo</span>
                 <span>Zákazník</span>
                 <span>Názov</span>
@@ -2424,22 +2561,13 @@ export default function QuotesPage() {
                         ))}
                       </select>
                     </div>
-                    <div style={{ display: 'flex', gap: 5, justifyContent: 'flex-start', flexWrap: 'wrap' }}>
-                      <button type="button" style={buttonStyle} onClick={() => startEdit(quote)}>Upraviť</button>
-                      <button type="button" style={buttonStyle} onClick={() => duplicateQuote(quote)}>Duplikovať</button>
-                      <button type="button" style={buttonStyle} onClick={() => showQuote(quote)}>Ukáž ponuku</button>
-                      <button type="button" style={buttonStyle} onClick={() => sendQuoteEmail(quote)}>Email</button>
-                      <Link href={getDeliveryProtocolHref(quote.id)} style={buttonStyle}>Odovzdávací protokol</Link>
-                      <button type="button" style={{ ...buttonStyle, borderColor: '#fbbf24', background: '#fef3c7', color: '#92400e' }} onClick={() => openMaterialImport(quote)} disabled={saving}>Nákup</button>
-                      <button type="button" style={{ ...buttonStyle, borderColor: '#86efac', background: '#dcfce7', color: '#166534' }} onClick={() => void createOrderFromQuote(quote)} disabled={saving}>Zákazka</button>
-                      <button type="button" style={{ ...buttonStyle, color: '#b91c1c', borderColor: '#fecaca' }} onClick={() => void deleteQuote(quote)}><Trash2 size={14}/></button>
-                    </div>
+                    {renderQuoteActions(quote)}
                   </div>
                 )
               }
 
               return (
-                <div key={quote.id} style={{ display: 'grid', gridTemplateColumns: '105px 1.05fr 1.6fr 142px 118px 88px 350px', gap: 8, alignItems: 'center', padding: '6px 8px', borderTop: index === 0 ? 'none' : '1px solid #e2e8f0', background: index % 2 ? '#fbfdff' : '#fff' }}>
+                <div key={quote.id} style={{ display: 'grid', gridTemplateColumns: '105px minmax(0, 1fr) minmax(0, 1.5fr) 142px 105px 88px 210px', gap: 8, alignItems: 'center', padding: '6px 8px', borderTop: index === 0 ? 'none' : '1px solid #e2e8f0', background: index % 2 ? '#fbfdff' : '#fff' }}>
                   <strong style={{ fontSize: 13 }}>{quote.quote_number}</strong>
                   <div style={{ color: '#334155', fontWeight: 900, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{quote.customer_name || 'Bez zákazníka'}</div>
                   <div style={{ fontWeight: 950, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{quote.title}</div>
@@ -2455,23 +2583,7 @@ export default function QuotesPage() {
                   </select>
                   <strong style={{ textAlign: 'right', fontSize: 13 }}>{formatMoney(quoteTotals.net)}</strong>
                   <div style={{ color: '#64748b', fontWeight: 800, fontSize: 12 }}>{formatDate(quote.quote_date)}</div>
-                  <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                    <button type="button" style={buttonStyle} onClick={() => startEdit(quote)}>Upraviť</button>
-                    <button type="button" style={buttonStyle} onClick={() => duplicateQuote(quote)}>Kópia</button>
-                    <button type="button" style={buttonStyle} onClick={() => showQuote(quote)}>Ukáž ponuku</button>
-                    <button type="button" style={buttonStyle} onClick={() => sendQuoteEmail(quote)}>Email</button>
-                    <Link href={getDeliveryProtocolHref(quote.id)} style={buttonStyle}>Odovzdávací protokol</Link>
-                    <button type="button" style={{ ...buttonStyle, borderColor: '#fbbf24', background: '#fef3c7', color: '#92400e' }} onClick={() => openMaterialImport(quote)} disabled={saving}>Nákup</button>
-                    <button
-                      type="button"
-                      style={{ ...buttonStyle, borderColor: '#86efac', background: '#dcfce7', color: '#166534' }}
-                      onClick={() => void createOrderFromQuote(quote)}
-                      disabled={saving}
-                    >
-                      Zákazka
-                    </button>
-                    <button type="button" title="Presunúť do koša" style={{ ...buttonStyle, color: '#b91c1c', borderColor: '#fecaca' }} onClick={() => void deleteQuote(quote)}><Trash2 size={14}/></button>
-                  </div>
+                  {renderQuoteActions(quote)}
                 </div>
               )
             })}

@@ -104,5 +104,18 @@ export function useFormDraft<T>(key: string | null, value: T, onRestore: (value:
     void removeDraft(key).catch(() => undefined)
   }, [key])
 
-  return { clearDraft, lastSavedAt, draftReady: key !== null && restoredKey === key }
+  const persistDraft = useCallback(async (nextValue: T) => {
+    if (!key || !readyRef.current) return false
+    if (timerRef.current) window.clearTimeout(timerRef.current)
+    const savedAt = new Date().toISOString()
+    try {
+      await writeDraft(key, { value: nextValue, savedAt })
+      setLastSavedAt(savedAt)
+      return true
+    } catch {
+      return false
+    }
+  }, [key])
+
+  return { clearDraft, persistDraft, lastSavedAt, draftReady: key !== null && restoredKey === key }
 }
