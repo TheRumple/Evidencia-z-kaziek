@@ -96,10 +96,10 @@ export function useFormDraft<T>(key: string | null, value: T, onRestore: (value:
     }
   }, [enabled, key, value])
 
-  const clearDraft = useCallback(() => {
+  const clearDraft = useCallback((pauseMs = 1200) => {
     if (!key) return
     if (timerRef.current) window.clearTimeout(timerRef.current)
-    pauseUntilRef.current = Date.now() + 1200
+    pauseUntilRef.current = Date.now() + pauseMs
     setLastSavedAt('')
     void removeDraft(key).catch(() => undefined)
   }, [key])

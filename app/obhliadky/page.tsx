@@ -2,8 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent } from 'react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import { ArrowLeft, ClipboardList, Pencil, Plus, Save } from 'lucide-react'
 import { BrandLogo } from '@/components/BrandLogo'
 import { getSessionWithTimeout } from '@/lib/auth-timeout'
 import type { Customer, Inspection, Notice } from '@/lib/dashboard-types'
@@ -112,6 +112,9 @@ export default function InspectionsPage() {
   const [editingId, setEditingId] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState(createForm)
+  const [baseline, setBaseline] = useState<InspectionForm | null>(form)
+  const [formSection, setFormSection] = useState<'notes' | 'sketch'>('notes')
+  const [formError, setFormError] = useState('')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<'active' | Inspection['status'] | 'all'>('active')
   const [penColor, setPenColor] = useState('#0f172a')
@@ -123,8 +126,9 @@ export default function InspectionsPage() {
   const [undoStacks, setUndoStacks] = useState<string[][]>([[]])
   const [redoStacks, setRedoStacks] = useState<string[][]>([[]])
 
+  const hasChanges = baseline !== form
   const inspectionDraft = useMemo<InspectionDraft>(() => ({ editingId, form, sketchPages, activeSketchPage }), [activeSketchPage, editingId, form, sketchPages])
-  const { clearDraft: clearInspectionDraft, lastSavedAt: inspectionDraftSavedAt } = useFormDraft(
+  const { clearDraft: clearInspectionDraft, persistDraft, draftReady, lastSavedAt: inspectionDraftSavedAt } = useFormDraft(
     userId ? `inspection-form:${userId}` : null,
     inspectionDraft,
     (draft) => {
@@ -132,6 +136,7 @@ export default function InspectionsPage() {
       const pages = Array.isArray(draft.sketchPages) && draft.sketchPages.length ? draft.sketchPages : ['']
       setEditingId(draft.editingId || '')
       setForm({ ...createForm(), ...draft.form })
+      setBaseline(null)
       setSketchPages(pages)
       setActiveSketchPage(Math.min(Math.max(0, draft.activeSketchPage || 0), pages.length - 1))
       setUndoStacks(pages.map(() => []))
@@ -139,27 +144,28 @@ export default function InspectionsPage() {
       setShowForm(true)
       setNotice({ type: 'success', text: 'Obnovil sa rozpracovaný koncept obhliadky.' })
     },
-    showForm && Boolean(form.customerName.trim() || form.siteAddress.trim() || form.requestSummary.trim() || form.currentState.trim() || form.verificationNotes.trim() || form.quoteNote.trim() || sketchPages.some(Boolean)),
+    showForm && hasChanges && !saving,
   )
 
   const boxStyle: CSSProperties = {
     background: '#fff',
     border: '1px solid #dbe4ef',
-    borderRadius: 14,
+    borderRadius: 8,
     boxShadow: '0 12px 34px rgba(15, 23, 42, 0.08)',
   }
 
   const inputStyle: CSSProperties = {
     width: '100%',
-    minHeight: 34,
+    minHeight: 42,
     border: '1px solid #cbd5e1',
     borderRadius: 8,
     padding: '6px 9px',
-    fontSize: 13,
-    fontWeight: 800,
+    fontSize: 16,
+    fontWeight: 500,
     color: '#0f172a',
     background: '#fff',
   }
+  const textareaStyle: CSSProperties = { ...inputStyle, minHeight: undefined }
 
   const buttonStyle: CSSProperties = {
     minHeight: 32,
@@ -257,14 +263,6 @@ export default function InspectionsPage() {
     setInspections(((inspectionsResult.data || []) as Inspection[]).filter((inspection) => !inspection.deleted_at))
   }
 
-  const summary = useMemo(() => {
-    return {
-      all: inspections.length,
-      active: inspections.filter((item) => item.status !== 'quoted').length,
-      done: inspections.filter((item) => item.status === 'done').length,
-    }
-  }, [inspections])
-
   const filteredInspections = useMemo(() => {
     const term = search.trim().toLowerCase()
     return inspections
@@ -278,6 +276,8 @@ export default function InspectionsPage() {
           item.contact_name,
           item.request_summary,
           item.current_state,
+          item.verification_notes,
+          item.quote_note,
           getInspectionTypeLabel(item.inspection_type),
         ]
           .filter(Boolean)
@@ -287,10 +287,12 @@ export default function InspectionsPage() {
   }, [inspections, search, statusFilter])
 
   function updateForm<K extends keyof InspectionForm>(key: K, value: InspectionForm[K]) {
+    if (formError) setFormError('')
     setForm((current) => ({ ...current, [key]: value }))
   }
 
   function selectCustomer(customerId: string) {
+    setFormError('')
     const customer = customers.find((item) => item.id === customerId)
     setForm((current) => ({
       ...current,
@@ -303,21 +305,30 @@ export default function InspectionsPage() {
   }
 
   function startNewInspection() {
-    clearInspectionDraft()
+    if (!draftReady || !canReplaceDraft()) return
+    clearInspectionDraft(0)
     setEditingId('')
-    setForm(createForm())
+    const next = createForm()
+    setForm(next)
+    setBaseline(next)
     setSketchPages([''])
     setActiveSketchPage(0)
     setUndoStacks([[]])
     setRedoStacks([[]])
-    setShowForm(true)
-    window.setTimeout(() => document.getElementById('inspection-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
+    openEditor()
   }
 
   function editInspection(inspection: Inspection) {
+    if (!draftReady) return
+    if (hasChanges && editingId === inspection.id) {
+      openEditor()
+      return
+    }
+    if (!canReplaceDraft()) return
+    clearInspectionDraft(0)
     const pages = parseSketchPages(inspection.sketch_data_url)
     setEditingId(inspection.id)
-    setForm({
+    const next: InspectionForm = {
       customerId: inspection.customer_id || '',
       customerName: inspection.customer_name || '',
       inspectionDate: inspection.inspection_date || getTodayDate(),
@@ -332,13 +343,48 @@ export default function InspectionsPage() {
       quoteNote: inspection.quote_note || '',
       status: inspection.status || 'draft',
       sketchDataUrl: inspection.sketch_data_url || '',
-    })
+    }
+    setForm(next)
+    setBaseline(next)
     setSketchPages(pages)
     setActiveSketchPage(0)
     setUndoStacks(pages.map(() => []))
     setRedoStacks(pages.map(() => []))
+    openEditor()
+  }
+
+  function canReplaceDraft() {
+    return !hasChanges || window.confirm('Máš rozpracovanú obhliadku v tomto zariadení. Naozaj ju chceš zahodiť?')
+  }
+
+  function openEditor() {
+    setFormSection('notes')
+    setFormError('')
+    setNotice(null)
     setShowForm(true)
-    window.setTimeout(() => document.getElementById('inspection-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
+    window.scrollTo({ top: 0 })
+  }
+
+  async function closeEditor() {
+    if (saving) return
+    if (hasChanges && !await persistDraft(inspectionDraft)) {
+      setFormError('Koncept sa nepodarilo uložiť do zariadenia. Ulož obhliadku alebo skús návrat znova.')
+      return
+    }
+    setFormError('')
+    setShowForm(false)
+    window.scrollTo({ top: 0 })
+  }
+
+  function showFieldError(message: string, fieldId: string) {
+    setFormSection('notes')
+    setFormError(message)
+    window.requestAnimationFrame(() => {
+      const field = document.getElementById(fieldId)
+      const section = field?.closest('details')
+      if (section) section.open = true
+      field?.focus()
+    })
   }
 
   function getCanvasPoint(event: PointerEvent<HTMLCanvasElement>) {
@@ -462,9 +508,18 @@ export default function InspectionsPage() {
   }
 
   async function saveInspection() {
-    if (!userId) return
+    if (!userId || saving) return
     if (!form.customerName.trim()) {
-      setNotice({ type: 'error', text: 'Vyber alebo zadaj zákazníka.' })
+      showFieldError('Vyber zákazníka zo zoznamu alebo zadaj jeho meno.', 'customerName')
+      return
+    }
+    if (!form.inspectionDate) {
+      showFieldError('Doplň dátum obhliadky.', 'inspectionDate')
+      return
+    }
+    const email = document.getElementById('contactEmail') as HTMLInputElement | null
+    if (email?.validity.typeMismatch) {
+      showFieldError('Skontroluj e-mailovú adresu.', 'contactEmail')
       return
     }
 
@@ -483,12 +538,13 @@ export default function InspectionsPage() {
       verification_notes: form.verificationNotes.trim() || null,
       quote_note: form.quoteNote.trim() || null,
       sketch_data_url: form.sketchDataUrl || null,
-      materials: [],
       status: form.status,
       updated_at: new Date().toISOString(),
     }
 
     setSaving(true)
+    setFormError('')
+    setNotice(null)
     const query = editingId
       ? supabase.from('inspections').update(payload).eq('id', editingId).eq('user_id', userId).select().single()
       : supabase.from('inspections').insert([payload]).select().single()
@@ -496,14 +552,15 @@ export default function InspectionsPage() {
     setSaving(false)
 
     if (error) {
-      setNotice({ type: 'error', text: `Obhliadka sa neuložila: ${error.message}` })
+      setFormError(`Obhliadka sa neuložila: ${error.message}`)
       return
     }
 
     const saved = data as Inspection
     setEditingId(saved.id)
+    setBaseline(form)
     setInspections((current) => [saved, ...current.filter((item) => item.id !== saved.id)])
-    clearInspectionDraft()
+    clearInspectionDraft(0)
     setNotice({ type: 'success', text: 'Obhliadka je uložená.' })
   }
 
@@ -518,9 +575,12 @@ export default function InspectionsPage() {
       return
     }
     if (editingId === inspectionId) {
+      clearInspectionDraft(0)
       setEditingId('')
       setShowForm(false)
-      setForm(createForm())
+      const next = createForm()
+      setForm(next)
+      setBaseline(next)
     }
     setNotice({ type: 'success', text: 'Obhliadka bola presunutá do koša.' })
   }
@@ -570,13 +630,6 @@ export default function InspectionsPage() {
           letter-spacing: 0;
         }
 
-        .inspectionHero p {
-          margin: 4px 0 0;
-          color: rgba(255, 255, 255, 0.76);
-          font-weight: 700;
-          font-size: 13px;
-        }
-
         .inspectionActions,
         .inspectionFilters,
         .inspectionButtonRow,
@@ -587,38 +640,9 @@ export default function InspectionsPage() {
           align-items: center;
         }
 
-        .inspectionStats {
-          display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 8px;
-        }
-
-        .inspectionStat {
-          padding: 8px 10px;
-          border-radius: 10px;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 10px;
-        }
-
-        .inspectionStat span {
-          color: #64748b;
-          font-weight: 900;
-          font-size: 11px;
-          text-transform: uppercase;
-        }
-
-        .inspectionStat strong {
-          display: block;
-          font-size: 22px;
-          line-height: 1;
-          font-weight: 900;
-        }
-
         .inspectionWorkspace {
           display: grid;
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
           gap: 10px;
           align-items: start;
         }
@@ -629,37 +653,103 @@ export default function InspectionsPage() {
         }
 
         .inspectionForm {
-          display: grid;
-          gap: 9px;
+          width: 100%;
+          max-width: 1080px;
+          margin-inline: auto;
+          padding: 0;
         }
+
+        .inspectionFormHeader, .inspectionFormBody { padding: 14px 18px; }
+        .inspectionFormHeader { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .inspectionForm h2 { font-size: 20px; overflow-wrap: anywhere; }
+        .inspectionFormHeader small { color: #475569; }
+        .inspectionTabs {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 4px;
+          padding: 5px;
+          background: #eaf0f7;
+          margin: 0 18px;
+          border-radius: 8px;
+        }
+        .inspectionTabs button {
+          display: flex;
+          justify-content: center;
+          align-items: center;
+          gap: 8px;
+          min-height: 42px;
+          border: 1px solid transparent;
+          border-radius: 6px;
+          background: transparent;
+          color: #334155;
+          font: inherit;
+          font-weight: 750;
+          cursor: pointer;
+        }
+        .inspectionTabs button[aria-pressed='true'] {
+          background: #fff;
+          border-color: #b6c7d9;
+          color: #10233b;
+        }
+        .inspectionFormBody { margin: 0; border: 0; min-inline-size: 0; }
+        .inspectionNotes:not([hidden]) { display: grid; gap: 14px; }
 
         .inspectionGrid {
           display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-          gap: 8px;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px 12px;
         }
 
         .inspectionField {
           display: grid;
-          gap: 3px;
+          min-width: 0;
+          gap: 5px;
         }
 
         .inspectionField label {
-          color: #475569;
-          font-size: 11px;
-          font-weight: 900;
+          color: #24354a;
+          font-size: 13px;
+          font-weight: 800;
         }
 
-        .inspectionTextGrid {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 8px;
+        .inspectionField :is(input, select, textarea) {
+          min-width: 0;
+          box-sizing: border-box;
+          scroll-margin-top: 85px;
         }
 
         .inspectionTextarea {
-          min-height: 82px;
+          min-height: 86px;
+          line-height: 1.45;
           resize: vertical;
         }
+
+        .inspectionPrimaryNote label { font-size: 16px; }
+        .inspectionPrimaryNote .inspectionTextarea { min-height: 120px; border-color: #8ca4bc; }
+        .inspectionDetails { border-top: 1px solid #dbe4ef; }
+        .inspectionDetails summary {
+          padding: 12px 0;
+          color: #24354a;
+          font-weight: 750;
+          cursor: pointer;
+        }
+        .inspectionSaveBar {
+          position: sticky;
+          bottom: 0;
+          z-index: 3;
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          padding: 9px 18px max(9px, env(safe-area-inset-bottom));
+          background: #fff;
+          border-top: 1px solid #dbe4ef;
+          border-radius: 0 0 8px 8px;
+        }
+        .inspectionSaveBar p { margin: 0; font-size: 13px; font-weight: 750; color: #475569; }
+        .inspectionSaveBar .inspectionError { color: #991b1b; }
+        .inspectionSaveBar button { margin-left: auto; }
 
         .sketchPanel {
           border: 1px solid #dbe4ef;
@@ -671,7 +761,7 @@ export default function InspectionsPage() {
         .sketchPanelFullscreen {
           position: fixed;
           inset: 0;
-          z-index: 80;
+          z-index: 130;
           border: 0;
           border-radius: 0;
           background: #eaf0f7;
@@ -748,7 +838,7 @@ export default function InspectionsPage() {
         .inspectionTableHeader,
         .inspectionRow {
           display: grid;
-          grid-template-columns: 110px 140px minmax(170px, 1fr) minmax(200px, 1.3fr) 110px 245px;
+          grid-template-columns: 100px 120px minmax(0, 1fr) minmax(0, 1.3fr) 105px 156px;
           gap: 8px;
           align-items: center;
         }
@@ -766,8 +856,17 @@ export default function InspectionsPage() {
           padding: 6px 9px;
           border-bottom: 1px solid #e2e8f0;
           background: #fff;
+          overflow-wrap: anywhere;
         }
 
+        .inspectionFilters input, .inspectionFilters select { max-width: 100%; }
+        .inspectionFilters { min-width: 0; }
+        .inspectionPreview {
+          display: -webkit-box;
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 2;
+          overflow: hidden;
+        }
         .inspectionRow:nth-child(even) {
           background: #f8fafc;
         }
@@ -793,12 +892,6 @@ export default function InspectionsPage() {
         }
 
         @media (max-width: 1040px) {
-          .inspectionGrid,
-          .inspectionStats,
-          .inspectionTextGrid {
-            grid-template-columns: 1fr 1fr;
-          }
-
           .inspectionTableHeader {
             display: none;
           }
@@ -819,38 +912,36 @@ export default function InspectionsPage() {
             flex-direction: column;
           }
 
-          .inspectionGrid,
-          .inspectionStats,
-          .inspectionTextGrid {
+          .inspectionGrid {
             grid-template-columns: 1fr;
           }
 
+          .inspectionFormHeader, .inspectionFormBody { padding: 12px; }
+          .inspectionTabs { margin-inline: 12px; }
+          .inspectionSaveBar { padding-inline: 12px; }
+          .inspectionSaveBar button { flex: 1 1 100%; }
+          .sketchHeader { flex-wrap: wrap; }
           .sketchCanvas {
-            height: 62vh;
+            height: 48vh;
           }
         }
       `}</style>
 
       <div className="inspectionShell">
-        <section className="inspectionHero" style={boxStyle}>
+        {!showForm && <section className="inspectionHero" style={boxStyle}>
           <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
             <BrandLogo size="sm" tone="dark" />
-            <div>
-              <h1>Obhliadky</h1>
-              <p>Poznámky z tabletu, údaje zákazníka a kresby perom z obhliadky.</p>
-            </div>
+            <h1>Obhliadky</h1>
           </div>
           <div className="inspectionActions">
-            <Link href="/" style={{ ...buttonStyle, background: '#fff' }}>
-              Domov
-            </Link>
-            <button type="button" style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }} onClick={startNewInspection}>
-              + Nová obhliadka
+            {hasChanges && <button type="button" style={{ ...buttonStyle, minHeight: 42 }} onClick={openEditor}>Pokračovať v koncepte</button>}
+            <button type="button" style={{ ...buttonStyle, minHeight: 42, background: '#84cc16', borderColor: '#65a30d' }} disabled={!draftReady} onClick={startNewInspection}>
+              <Plus size={16}/> Nová obhliadka
             </button>
           </div>
-        </section>
+        </section>}
 
-        {notice && (
+        {notice && !showForm && (
           <div
             style={{
               ...boxStyle,
@@ -865,62 +956,42 @@ export default function InspectionsPage() {
           </div>
         )}
 
-        <section className="inspectionStats">
-          <div className="inspectionStat" style={{ ...boxStyle, borderLeft: '5px solid #84cc16' }}>
-            <span>Obhliadky</span>
-            <strong>{summary.all}</strong>
-          </div>
-          <div className="inspectionStat" style={{ ...boxStyle, borderLeft: '5px solid #fbbf24' }}>
-            <span>Aktívne</span>
-            <strong>{summary.active}</strong>
-          </div>
-          <div className="inspectionStat" style={{ ...boxStyle, borderLeft: '5px solid #22c55e' }}>
-            <span>Hotové</span>
-            <strong>{summary.done}</strong>
-          </div>
-        </section>
-
         <section className="inspectionWorkspace">
           {showForm && (
             <form
               id="inspection-form"
               className="inspectionForm"
               style={boxStyle}
+              noValidate
               onSubmit={(event) => {
                 event.preventDefault()
                 void saveInspection()
               }}
             >
-              <div className="inspectionButtonRow" style={{ justifyContent: 'space-between' }}>
-                <div>
-                  <div style={{ color: '#65a30d', fontSize: 12, fontWeight: 900, textTransform: 'uppercase' }}>
-                    {editingId ? 'Úprava obhliadky' : 'Nová obhliadka'}
-                  </div>
-                  <h2>{editingId ? 'Upraviť obhliadku' : 'Zapísať obhliadku'}</h2>
-                  {inspectionDraftSavedAt && <small style={{ color: '#64748b', fontWeight: 800 }}>Koncept uložený automaticky</small>}
-                </div>
-                <button
-                  type="button"
-                  style={buttonStyle}
-                  onClick={() => {
-                    setShowForm(false)
-                    setEditingId('')
-                    setForm(createForm())
-                    setSketchPages([''])
-                    setActiveSketchPage(0)
-                    setUndoStacks([[]])
-                    setRedoStacks([[]])
-                  }}
-                >
-                  Zavrieť
+              <div className="inspectionFormHeader">
+                <button type="button" style={{ ...buttonStyle, minHeight: 42 }} onClick={() => void closeEditor()} disabled={saving}>
+                  <ArrowLeft size={16}/> Zoznam
                 </button>
+                <div>
+                  <h2>{editingId ? form.customerName.trim() || 'Upraviť obhliadku' : 'Nová obhliadka'}</h2>
+                  {editingId && <small>{formatDate(form.inspectionDate)} · {STATUS_LABELS[form.status]}</small>}
+                </div>
+              </div>
+              <div className="inspectionTabs" role="group" aria-label="Časť obhliadky">
+                <button type="button" aria-pressed={formSection === 'notes'} aria-controls="inspection-notes" onClick={() => setFormSection('notes')}><ClipboardList size={17}/> Zápis</button>
+                <button type="button" aria-pressed={formSection === 'sketch'} aria-controls="inspection-sketch" onClick={() => setFormSection('sketch')}><Pencil size={17}/> Náčrt</button>
               </div>
 
+              <fieldset disabled={saving} className="inspectionFormBody">
+              <div id="inspection-notes" className="inspectionNotes" hidden={formSection !== 'notes'}>
               <div className="inspectionGrid">
                 <div className="inspectionField">
                   <label htmlFor="customer">Zákazník</label>
                   <select id="customer" style={inputStyle} value={form.customerId} onChange={(event) => selectCustomer(event.target.value)}>
-                    <option value="">Vyber zákazníka</option>
+                    <option value="">Zadať meno ručne</option>
+                    {form.customerId && !customers.some((customer) => customer.id === form.customerId) && (
+                      <option value={form.customerId}>{form.customerName || 'Uložený zákazník'}</option>
+                    )}
                     {customers.map((customer) => (
                       <option key={customer.id} value={customer.id}>
                         {customer.nazov}
@@ -929,18 +1000,13 @@ export default function InspectionsPage() {
                   </select>
                 </div>
 
-                <div className="inspectionField">
-                  <label htmlFor="customerName">Názov zákazníka</label>
+                {(!form.customerId || !form.customerName.trim()) && <div className="inspectionField">
+                  <label htmlFor="customerName">Meno alebo názov firmy</label>
                   <input id="customerName" style={inputStyle} value={form.customerName} onChange={(event) => updateForm('customerName', event.target.value)} />
-                </div>
+                </div>}
 
                 <div className="inspectionField">
-                  <label htmlFor="inspectionDate">Dátum</label>
-                  <input id="inspectionDate" type="date" style={inputStyle} value={form.inspectionDate} onChange={(event) => updateForm('inspectionDate', event.target.value)} />
-                </div>
-
-                <div className="inspectionField">
-                  <label htmlFor="inspectionType">Typ</label>
+                  <label htmlFor="inspectionType">Typ obhliadky</label>
                   <select id="inspectionType" style={inputStyle} value={form.inspectionType} onChange={(event) => updateForm('inspectionType', event.target.value)}>
                     {INSPECTION_TYPES.map((type) => (
                       <option key={type.value} value={type.value}>
@@ -950,11 +1016,38 @@ export default function InspectionsPage() {
                   </select>
                 </div>
 
-                <div className="inspectionField" style={{ gridColumn: 'span 2' }}>
+                <div className="inspectionField" style={{ gridColumn: '1 / -1' }}>
                   <label htmlFor="siteAddress">Miesto realizácie</label>
                   <input id="siteAddress" style={inputStyle} value={form.siteAddress} onChange={(event) => updateForm('siteAddress', event.target.value)} />
                 </div>
+              </div>
 
+              <div className="inspectionField inspectionPrimaryNote">
+                <label htmlFor="requestSummary">Dohodnuté práce a materiál</label>
+                <textarea id="requestSummary" className="inspectionTextarea" style={textareaStyle} value={form.requestSummary} onChange={(event) => updateForm('requestSummary', event.target.value)} />
+              </div>
+
+              <details className="inspectionDetails">
+                <summary>Doplňujúce poznámky</summary>
+                <div className="inspectionGrid">
+                  <div className="inspectionField">
+                    <label htmlFor="currentState">Čo je na mieste teraz</label>
+                    <textarea id="currentState" className="inspectionTextarea" style={textareaStyle} value={form.currentState} onChange={(event) => updateForm('currentState', event.target.value)} />
+                  </div>
+                  <div className="inspectionField">
+                    <label htmlFor="verificationNotes">Čo ešte preveriť</label>
+                    <textarea id="verificationNotes" className="inspectionTextarea" style={textareaStyle} value={form.verificationNotes} onChange={(event) => updateForm('verificationNotes', event.target.value)} />
+                  </div>
+                  <div className="inspectionField" style={{ gridColumn: '1 / -1' }}>
+                    <label htmlFor="quoteNote">Poznámka pre cenovú ponuku</label>
+                    <textarea id="quoteNote" className="inspectionTextarea" style={textareaStyle} value={form.quoteNote} onChange={(event) => updateForm('quoteNote', event.target.value)} />
+                  </div>
+                </div>
+              </details>
+
+              <details className="inspectionDetails">
+                <summary>Kontakt, dátum a stav</summary>
+                <div className="inspectionGrid">
                 <div className="inspectionField">
                   <label htmlFor="contactName">Kontaktná osoba</label>
                   <input id="contactName" style={inputStyle} value={form.contactName} onChange={(event) => updateForm('contactName', event.target.value)} />
@@ -962,12 +1055,16 @@ export default function InspectionsPage() {
 
                 <div className="inspectionField">
                   <label htmlFor="contactPhone">Telefón</label>
-                  <input id="contactPhone" style={inputStyle} value={form.contactPhone} onChange={(event) => updateForm('contactPhone', event.target.value)} />
+                  <input id="contactPhone" type="tel" style={inputStyle} value={form.contactPhone} onChange={(event) => updateForm('contactPhone', event.target.value)} />
                 </div>
 
                 <div className="inspectionField">
-                  <label htmlFor="contactEmail">Email</label>
+                  <label htmlFor="contactEmail">E-mail</label>
                   <input id="contactEmail" type="email" style={inputStyle} value={form.contactEmail} onChange={(event) => updateForm('contactEmail', event.target.value)} />
+                </div>
+                <div className="inspectionField">
+                  <label htmlFor="inspectionDate">Dátum obhliadky</label>
+                  <input id="inspectionDate" type="date" style={inputStyle} value={form.inspectionDate} onChange={(event) => updateForm('inspectionDate', event.target.value)} />
                 </div>
 
                 <div className="inspectionField">
@@ -978,27 +1075,11 @@ export default function InspectionsPage() {
                     <option value="quoted">V ponuke</option>
                   </select>
                 </div>
+                </div>
+              </details>
               </div>
 
-              <div className="inspectionTextGrid">
-                <div className="inspectionField">
-                  <label htmlFor="requestSummary">Čo zákazník potrebuje</label>
-                  <textarea id="requestSummary" className="inspectionTextarea" style={inputStyle} value={form.requestSummary} onChange={(event) => updateForm('requestSummary', event.target.value)} />
-                </div>
-                <div className="inspectionField">
-                  <label htmlFor="currentState">Existujúci stav</label>
-                  <textarea id="currentState" className="inspectionTextarea" style={inputStyle} value={form.currentState} onChange={(event) => updateForm('currentState', event.target.value)} />
-                </div>
-                <div className="inspectionField">
-                  <label htmlFor="verificationNotes">Čo treba preveriť</label>
-                  <textarea id="verificationNotes" className="inspectionTextarea" style={inputStyle} value={form.verificationNotes} onChange={(event) => updateForm('verificationNotes', event.target.value)} />
-                </div>
-                <div className="inspectionField">
-                  <label htmlFor="quoteNote">Poznámka pre cenovú ponuku</label>
-                  <textarea id="quoteNote" className="inspectionTextarea" style={inputStyle} value={form.quoteNote} onChange={(event) => updateForm('quoteNote', event.target.value)} />
-                </div>
-              </div>
-
+              <div id="inspection-sketch" hidden={formSection !== 'sketch'}>
               <div className={isSketchFullscreen ? 'sketchPanel sketchPanelFullscreen' : 'sketchPanel'}>
                 <div className="sketchHeader">
                   <strong>Kreslená poznámka</strong>
@@ -1047,7 +1128,7 @@ export default function InspectionsPage() {
                         }}
                       />
                     ))}
-                    <select style={{ ...inputStyle, width: 96 }} value={penWidth} onChange={(event) => setPenWidth(Number(event.target.value))}>
+                    <select aria-label="Hrúbka čiary" style={{ ...inputStyle, width: 110 }} value={penWidth} onChange={(event) => setPenWidth(Number(event.target.value))}>
                       <option value={2}>Tenké</option>
                       <option value={4}>Stredné</option>
                       <option value={7}>Hrubé</option>
@@ -1058,11 +1139,11 @@ export default function InspectionsPage() {
                     <button type="button" style={buttonStyle} onClick={redoSketch} disabled={(redoStacks[activeSketchPage] || []).length === 0} title="Obnoviť vrátený ťah">
                       ↷ Dopredu
                     </button>
-                    <button type="button" style={buttonStyle} onClick={clearSketch}>
+                    <button type="button" style={buttonStyle} onClick={clearSketch} disabled={!sketchPages[activeSketchPage]}>
                       Vymazať list
                     </button>
                     <button type="button" style={buttonStyle} onClick={() => setIsSketchFullscreen((current) => !current)}>
-                      {isSketchFullscreen ? 'Zavrieť' : 'Celá obrazovka'}
+                      {isSketchFullscreen ? 'Späť na obhliadku' : 'Celá obrazovka'}
                     </button>
                   </div>
                 </div>
@@ -1092,16 +1173,21 @@ export default function InspectionsPage() {
                   onPointerCancel={stopDrawing}
                 />
               </div>
+              </div>
+              </fieldset>
 
-              <div className="inspectionButtonRow">
-                <button type="submit" style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }} disabled={saving}>
-                  {saving ? 'Ukladám...' : 'Uložiť obhliadku'}
+              <div className="inspectionSaveBar">
+                {formError ? <p className="inspectionError" role="alert">{formError}</p> : (
+                  <p role="status">{notice?.text || (hasChanges && inspectionDraftSavedAt ? 'Koncept uložený v tomto zariadení' : '')}</p>
+                )}
+                <button type="submit" style={{ ...buttonStyle, minHeight: 44, background: '#84cc16', borderColor: '#65a30d' }} disabled={saving}>
+                  <Save size={16}/> {saving ? 'Ukladám...' : 'Uložiť obhliadku'}
                 </button>
               </div>
             </form>
           )}
 
-          <section className="inspectionList" style={boxStyle}>
+          {!showForm && <section className="inspectionList" style={boxStyle}>
             <div className="inspectionButtonRow" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
               <div>
                 <div style={{ color: '#65a30d', fontSize: 12, fontWeight: 900, textTransform: 'uppercase' }}>Evidencia</div>
@@ -1146,7 +1232,7 @@ export default function InspectionsPage() {
                         {inspection.contact_name && <div className="muted">{inspection.contact_name}</div>}
                       </div>
                       <div>
-                        <strong>{inspection.request_summary || inspection.quote_note || '-'}</strong>
+                        <strong className="inspectionPreview">{inspection.request_summary || inspection.quote_note || '-'}</strong>
                         {inspection.sketch_data_url ? <div className="muted">Kresba uložená</div> : null}
                       </div>
                       <div>
@@ -1165,7 +1251,7 @@ export default function InspectionsPage() {
                 })}
               </div>
             )}
-          </section>
+          </section>}
         </section>
       </div>
     </main>
