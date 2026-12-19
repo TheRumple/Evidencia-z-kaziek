@@ -331,6 +331,7 @@ export function DashboardModals(props: DashboardModalsProps) {
     saveEmployeeEdit,
     saveOrderEdit,
     savingCustomer,
+    addCustomerError,
     savingEditCustomer,
     savingEditEmployee,
     savingEditOrder,
@@ -421,7 +422,7 @@ export function DashboardModals(props: DashboardModalsProps) {
 
   return (
     <>
-        <Modal open={openAddCustomer} title="Pridať zákazníka" onClose={closeAddCustomerModal}>
+        <Modal open={openAddCustomer} title="Nová firma" onClose={closeAddCustomerModal}>
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -435,6 +436,7 @@ export function DashboardModals(props: DashboardModalsProps) {
                 </label>
                 <input
                   id="add-customer-name"
+                  required
                   style={inputStyle}
                   placeholder="Názov firmy alebo meno"
                   value={nazov}
@@ -483,9 +485,10 @@ export function DashboardModals(props: DashboardModalsProps) {
                 />
               </div>
 
+              {addCustomerError && <p role="alert" style={{ margin: 0, color: '#b91c1c' }}>{addCustomerError}</p>}
               <div style={{ display: 'flex', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
                 <button type="submit" style={primaryButtonStyle} disabled={savingCustomer}>
-                  {savingCustomer ? 'Ukladám...' : 'Uložiť zákazníka'}
+                  {savingCustomer ? 'Ukladám...' : 'Uložiť firmu'}
                 </button>
                 <button type="button" style={secondaryDarkButtonStyle} onClick={closeAddCustomerModal}>
                   Zrušiť

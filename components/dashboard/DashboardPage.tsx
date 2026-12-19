@@ -109,6 +109,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
   const [pendingRequestsCount, setPendingRequestsCount] = useState<number>(0)
 
   const [savingCustomer, setSavingCustomer] = useState(false)
+  const [addCustomerError, setAddCustomerError] = useState('')
   const [savingOrder, setSavingOrder] = useState(false)
   const [savingEditCustomer, setSavingEditCustomer] = useState(false)
   const [savingEditOrder, setSavingEditOrder] = useState(false)
@@ -660,6 +661,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
   }
 
   function resetAddCustomerForm() {
+    setAddCustomerError('')
     setNazov('')
     setKontakt('')
     setTelefon('')
@@ -868,11 +870,13 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
   }
 
   async function addCustomer() {
+    if (savingCustomer) return
     if (!nazov.trim() || !userId) {
-      setNotice({ type: 'error', text: 'Zadaj názov zákazníka.' })
+      setAddCustomerError('Zadaj názov zákazníka.')
       return
     }
 
+    setAddCustomerError('')
     setSavingCustomer(true)
 
     const { data, error } = await supabase
@@ -892,7 +896,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
     setSavingCustomer(false)
 
     if (error) {
-      setNotice({ type: 'error', text: error.message })
+      setAddCustomerError(`Firmu sa nepodarilo uložiť: ${error.message}`)
       return
     }
 
@@ -3116,6 +3120,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
             buttonStyle={buttonStyle}
             dangerButtonStyle={dangerButtonStyle}
             addCustomerContact={addCustomerContact}
+            openAddCustomer={() => { resetAddCustomerForm(); setOpenAddCustomer(true) }}
             deleteCustomer={deleteCustomer}
             deleteCustomerContact={deleteCustomerContact}
             resetContactForm={resetContactForm}
@@ -3147,6 +3152,7 @@ export default function DashboardPage({ initialTab = 'zakazky' }: DashboardPageP
 
         <DashboardModals
             addCustomer={addCustomer}
+            addCustomerError={addCustomerError}
             addEmployee={addEmployee}
             addOrder={addOrder}
             addWorkLog={addWorkLog}

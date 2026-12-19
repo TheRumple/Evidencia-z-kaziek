@@ -1,4 +1,6 @@
 import type { CSSProperties } from 'react'
+import { useState } from 'react'
+import { Building2, KeyRound, Plus } from 'lucide-react'
 import type { Customer, CustomerContact } from '@/lib/dashboard-types'
 
 type CustomersViewProps = {
@@ -13,6 +15,7 @@ type CustomersViewProps = {
   boxStyle: CSSProperties
   buttonStyle: CSSProperties
   dangerButtonStyle: CSSProperties
+  openAddCustomer: () => void
   addCustomerContact: (customerIds?: string[]) => void
   deleteCustomer: (customerId: string) => void
   deleteCustomerContact: (contactId: string) => void
@@ -49,6 +52,7 @@ export function CustomersView({
   boxStyle,
   buttonStyle,
   dangerButtonStyle,
+  openAddCustomer,
   addCustomerContact,
   deleteCustomer,
   deleteCustomerContact,
@@ -62,7 +66,14 @@ export function CustomersView({
   setContactRole,
   startEditCustomer,
 }: CustomersViewProps) {
+  const [section, setSection] = useState<'customers' | 'portal'>('customers')
   const customerById = Object.fromEntries(customers.map((customer) => [customer.id, customer]))
+
+  function openPortalContact(customerId: string) {
+    resetContactForm(customerId)
+    setSection('portal')
+    window.scrollTo({ top: 0 })
+  }
 
   function toggleContactCustomer(customerId: string) {
     setContactCustomerIds(
@@ -90,11 +101,22 @@ export function CustomersView({
         }
       `}</style>
 
-      <div style={boxStyle}>
+      <div role="group" aria-label="Sekcie zákazníkov" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        <button type="button" aria-pressed={section === 'customers'} onClick={() => setSection('customers')}
+          style={{ ...buttonStyle, ...(section === 'customers' ? { background: '#101827', color: '#fff' } : {}) }}>
+          <Building2 size={16}/> Firmy a zákazníci
+        </button>
+        <button type="button" aria-pressed={section === 'portal'} onClick={() => setSection('portal')}
+          style={{ ...buttonStyle, ...(section === 'portal' ? { background: '#101827', color: '#fff' } : {}) }}>
+          <KeyRound size={16}/> Prístupy do portálu
+        </button>
+      </div>
+
+      {section === 'portal' && <div style={boxStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' }}>
           <div>
             <div style={{ color: '#65a30d', fontSize: 12, fontWeight: 900, letterSpacing: '0.08em', textTransform: 'uppercase' }}>Portál</div>
-            <div style={{ fontWeight: 900, fontSize: 18 }}>Kontakty zákazníkov</div>
+            <div style={{ fontWeight: 900, fontSize: 18 }}>Kontakty s prístupom</div>
           </div>
           <div style={{ color: '#475569', fontWeight: 800 }}>Spolu: {customerContacts.length}</div>
         </div>
@@ -132,7 +154,7 @@ export function CustomersView({
             <option value="owner">Správca</option>
           </select>
           <button type="submit" style={buttonStyle} disabled={savingContact}>
-            {savingContact ? 'Ukladám...' : 'Pridať'}
+            {savingContact ? 'Ukladám...' : 'Pridať kontakt do portálu'}
           </button>
         </form>
 
@@ -206,12 +228,17 @@ export function CustomersView({
             </div>
           ))}
         </div>
-      </div>
+      </div>}
 
-      <div style={boxStyle}>
+      {section === 'customers' && <div style={boxStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 14, flexWrap: 'wrap' }}>
           <div style={{ fontWeight: 900, fontSize: 18 }}>Zoznam zákazníkov</div>
-          <div style={{ color: '#475569', fontWeight: 800 }}>Spolu: {customers.length}</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+            <span style={{ color: '#475569', fontWeight: 800 }}>Spolu: {customers.length}</span>
+            <button type="button" style={{ ...buttonStyle, background: '#84cc16', borderColor: '#65a30d' }} onClick={openAddCustomer}>
+              <Plus size={16}/> Nová firma
+            </button>
+          </div>
         </div>
 
         <div className="desktopTable">
@@ -241,8 +268,8 @@ export function CustomersView({
                         <button type="button" style={dangerButtonStyle} onClick={() => deleteCustomer(customer.id)}>
                           Zmazať
                         </button>
-                        <button type="button" style={buttonStyle} onClick={() => resetContactForm(customer.id)}>
-                          + Kontakt
+                        <button type="button" style={buttonStyle} onClick={() => openPortalContact(customer.id)}>
+                          <KeyRound size={14}/> Prístup do portálu
                         </button>
                       </div>
                     </td>
@@ -281,14 +308,14 @@ export function CustomersView({
                 <button type="button" style={dangerButtonStyle} onClick={() => deleteCustomer(customer.id)}>
                   Zmazať
                 </button>
-                <button type="button" style={buttonStyle} onClick={() => resetContactForm(customer.id)}>
-                  + Kontakt
+                <button type="button" style={buttonStyle} onClick={() => openPortalContact(customer.id)}>
+                  <KeyRound size={14}/> Prístup do portálu
                 </button>
               </div>
             </div>
           ))}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }
